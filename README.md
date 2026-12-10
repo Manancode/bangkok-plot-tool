@@ -4,7 +4,7 @@ This tool draws a building envelope for a Bangkok plot in residential zone ย.5
 
 ## Live demo
 
-Live demo URL: pending first GitHub Pages deploy. This line is replaced in the second commit after the deploy succeeds.
+Live demo URL: https://manancode.github.io/bangkok-zone-y5-envelope-tool/
 
 No screenshots are committed in this repository. The live demo above is the visual reference.
 
