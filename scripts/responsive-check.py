@@ -59,6 +59,7 @@ def load_page(browser, port, width, height):
 def measure(page, screenshot, console_errors, viewport):
     panel_box = page.locator("#panel").bounding_box()
     canvas_box = page.locator("#map canvas").first.bounding_box()
+    toolbar_box = page.locator("#toolbar").bounding_box()
     toggle = page.evaluate(
         """() => ({
           ariaExpanded: document.getElementById('panel-toggle').getAttribute('aria-expanded'),
@@ -71,6 +72,7 @@ def measure(page, screenshot, console_errors, viewport):
         "viewport": viewport,
         "panelBox": panel_box,
         "canvasBox": canvas_box,
+        "toolbarBox": toolbar_box,
         "toggleAriaExpanded": toggle["ariaExpanded"],
         "panelDisplay": toggle["panelDisplay"],
         "panelVisible": panel_box is not None and toggle["panelDisplay"] != "none",
@@ -127,6 +129,13 @@ def main():
     desktop = results.get("1280x800", {})
     if not desktop.get("panelVisible"):
         failures.append(f"1280 panel not visible by default {desktop}")
+    desktop_toolbar = desktop.get("toolbarBox") or {}
+    if abs((desktop_toolbar.get("y") or 9999) - 12) > 2:
+        failures.append(f"1280 toolbar not at top 12px {desktop_toolbar}")
+    mobile_toolbar = (results.get("390x844-closed", {}).get("toolbarBox") or {})
+    mobile_toolbar_bottom = (mobile_toolbar.get("y") or 0) + (mobile_toolbar.get("height") or 0)
+    if abs(mobile_toolbar_bottom - (844 - 12)) > 2:
+        failures.append(f"390 toolbar not at bottom 12px {mobile_toolbar} bottom={mobile_toolbar_bottom}")
     closed = results.get("390x844-closed", {})
     if closed.get("panelBox") is not None or closed.get("panelDisplay") != "none":
         failures.append(f"390 closed panel not hidden {closed}")

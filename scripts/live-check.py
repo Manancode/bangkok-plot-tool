@@ -46,6 +46,14 @@ def main():
             timeout=90000,
         )
         page.wait_for_timeout(2000)
+        page.evaluate(
+            "() => { const d = document.getElementById('timing-details'); if (d && !d.open) d.querySelector('summary')?.click(); }"
+        )
+        page.wait_for_timeout(300)
+        timing_rows_dom = page.evaluate(
+            """() => Array.from(document.querySelectorAll('#timing-table tbody tr')).map((tr) =>
+              Array.from(tr.children).map((td) => td.textContent))"""
+        )
         timing_rows = page.evaluate("window.__timingRows || []")
         context_state = page.evaluate("window.__contextState || null")
         label = page.evaluate(
@@ -69,6 +77,7 @@ def main():
         "surroundingsLabel": label,
         "source": (context_state or {}).get("source"),
         "count": (context_state or {}).get("buildingCount"),
+        "timingRowsDomCount": len(timing_rows_dom),
         "consoleErrors": console_errors,
         "title": title,
         "screenshot": str(SCREENSHOT),

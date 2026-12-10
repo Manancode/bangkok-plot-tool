@@ -91,7 +91,7 @@ runTimingTable();
 let ring = [];
 let edgeClasses = [];
 let closed = false;
-let mode = "draw";
+let toolMode = "move";
 let draggingVertex = -1;
 let suppressNextClick = false;
 let selectedDesign = "a";
@@ -201,7 +201,38 @@ function renderRowsInto(panelId, rows) {
     const item = document.createElement("li");
     item.className = row.status === "fail" ? "checklist-fail" : "";
     item.dataset.rowId = row.id;
-    item.textContent = `${row.status}: ${row.label}. ${row.detail}`;
+    const title = document.createElement("span");
+    title.className = "checklist-title";
+    title.textContent = `${row.status}: ${row.label}`;
+    item.appendChild(title);
+    const numbers = (row.detail.match(/-?\d+(?:\.\d+)?\s*(?:m2|percent|m)\b/g) || [])
+      .map((value) => value.trim())
+      .slice(0, 4);
+    const clauseMatch = row.detail.match(
+      /(?:MR56 clause \d+(?:\(\d+\))?|MR BMA clause \d+(?:\(\d+\))?|Bangkok Building Control Ordinance clause \d+(?:\(\d+\))?|Bangkok Ordinance clause \d+(?:\(\d+\))?|Clause \d+(?:\(\d+\))?)/,
+    );
+    if (numbers.length > 0 || clauseMatch) {
+      if (numbers.length > 0) {
+        item.appendChild(document.createTextNode(" "));
+        const numbersEl = document.createElement("span");
+        numbersEl.className = "checklist-numbers";
+        numbersEl.textContent = numbers.join(" · ");
+        item.appendChild(numbersEl);
+      }
+      if (clauseMatch) {
+        item.appendChild(document.createTextNode(" "));
+        const clauseEl = document.createElement("span");
+        clauseEl.className = "checklist-clause";
+        clauseEl.textContent = clauseMatch[0];
+        item.appendChild(clauseEl);
+      }
+    } else {
+      item.appendChild(document.createTextNode(" "));
+      const fallbackEl = document.createElement("span");
+      fallbackEl.className = "checklist-clause";
+      fallbackEl.textContent = row.detail.slice(0, 80);
+      item.appendChild(fallbackEl);
+    }
     panel.appendChild(item);
   }
   return rows;
@@ -282,6 +313,12 @@ function updateDesigns(law, envelope, hasClosedPlot, frontCount) {
 function syncDesignButtons() {
   el("design-a-button").classList.toggle("active", selectedDesign === "a");
   el("design-b-button").classList.toggle("active", selectedDesign === "b");
+  const legend = el("design-legend");
+  if (legend) {
+    legend.textContent = selectedDesign === "b"
+      ? "Showing Tower — inset 3 m. Slab full envelope is hidden."
+      : "Showing Slab — full envelope. Tower inset 3 m is hidden.";
+  }
 }
 
 function perimeterM() {
@@ -505,6 +542,7 @@ function ensureLayers() {
         id: "design-unselected-line",
         type: "line",
         source: "design-unselected",
+        layout: { visibility: "none" },
         paint: { "line-color": ["get", "color"], "line-width": 2, "line-dasharray": [2, 1.5] },
       });
     }
@@ -642,6 +680,9 @@ function updateSources() {
   setSourceData("envelope", data.envelope);
   setSourceData("design-selected", data.designSelected);
   setSourceData("design-unselected", data.designUnselected);
+  if (map.getLayer && map.getLayer("design-unselected-line")) {
+    map.setLayoutProperty("design-unselected-line", "visibility", "none");
+  }
 }
 
 function refresh() {
@@ -755,7 +796,8 @@ function tryClose() {
   closed = true;
   edgeClasses.push("side");
   setMessage("Plot closed. Mark frontage or rear edges, or drag a vertex.");
-  if (map && mode === "draw") map.dragPan.enable();
+  if (toolMode === "draw") setTool("move");
+  else if (map) map.dragPan.enable();
   refresh();
   void requestSurroundingsForPlot();
   return true;
@@ -787,21 +829,45 @@ function undoLast() {
   }
   setMessage("");
   if (map) {
-    if (closed) map.dragPan.enable();
-    else map.dragPan.disable();
+    if (toolMode === "draw" && !closed) map.dragPan.disable();
+    else map.dragPan.enable();
   }
   refresh();
   if (wasClosed) void requestSurroundingsForPlot();
 }
 
-function setMode(nextMode) {
-  mode = nextMode;
-  el("btn-draw").classList.toggle("active", mode === "draw");
-  el("btn-mark-front").classList.toggle("active", mode === "mark-front");
-  el("btn-mark-rear").classList.toggle("active", mode === "mark-rear");
+function setTool(nextTool) {
+  toolMode = nextTool;
+  const toolButtons = {
+    move: el("tool-move"),
+    draw: el("tool-draw"),
+    frontage: el("tool-frontage"),
+    rear: el("tool-rear"),
+  };
+  for (const [name, button] of Object.entries(toolButtons)) {
+    if (!button) continue;
+    const active = toolMode === name;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-pressed", String(active));
+  }
+  el("btn-draw")?.classList.toggle("active", toolMode === "draw");
+  el("btn-mark-front")?.classList.toggle("active", toolMode === "frontage");
+  el("btn-mark-rear")?.classList.toggle("active", toolMode === "rear");
   if (map) {
-    if (mode === "draw" && !closed) map.dragPan.disable();
+    if (toolMode === "draw" && !closed) map.dragPan.disable();
     else if (draggingVertex < 0) map.dragPan.enable();
+    try {
+      const canvas = typeof map.getCanvas === "function" ? map.getCanvas() : null;
+      if (canvas) {
+        canvas.style.cursor = toolMode === "move"
+          ? "grab"
+          : toolMode === "draw"
+            ? "crosshair"
+            : "pointer";
+      }
+    } catch {
+      // Cursor is cosmetic. Pan state above is the real tool state.
+    }
   }
 }
 
@@ -811,9 +877,9 @@ function handleMapClick(event) {
     return;
   }
   if (draggingVertex >= 0) return;
-  if (mode === "mark-front" || mode === "mark-rear") {
+  if (toolMode === "frontage" || toolMode === "rear") {
     if (!closed || ring.length < 2) return;
-    const markedClass = mode === "mark-front" ? "front" : "rear";
+    const markedClass = toolMode === "frontage" ? "front" : "rear";
     let bestIndex = -1;
     let bestDistance = Infinity;
     for (let i = 0; i < ring.length; i++) {
@@ -832,6 +898,7 @@ function handleMapClick(event) {
     }
     return;
   }
+  if (toolMode !== "draw") return;
   if (closed) return;
   if (ring.length >= 3) {
     const first = screenPoint(ring[0]);
@@ -852,11 +919,17 @@ el("panel-toggle").addEventListener("click", () => {
   const closed = panel.classList.toggle("panel-closed");
   el("panel-toggle").setAttribute("aria-expanded", String(!closed));
 });
-el("btn-draw").addEventListener("click", () => setMode("draw"));
-el("btn-mark-front").addEventListener("click", () => setMode("mark-front"));
-el("btn-mark-rear").addEventListener("click", () => setMode("mark-rear"));
+el("btn-draw").addEventListener("click", () => setTool("draw"));
+el("btn-mark-front").addEventListener("click", () => setTool("frontage"));
+el("btn-mark-rear").addEventListener("click", () => setTool("rear"));
 el("btn-close").addEventListener("click", () => tryClose());
 el("btn-undo").addEventListener("click", () => undoLast());
+el("tool-move")?.addEventListener("click", () => setTool("move"));
+el("tool-draw")?.addEventListener("click", () => setTool("draw"));
+el("tool-frontage")?.addEventListener("click", () => setTool("frontage"));
+el("tool-rear")?.addEventListener("click", () => setTool("rear"));
+el("toolbar-close")?.addEventListener("click", () => tryClose());
+el("toolbar-undo")?.addEventListener("click", () => undoLast());
 el("design-a-button").addEventListener("click", () => {
   selectedDesign = "a";
   syncDesignButtons();
@@ -867,11 +940,18 @@ el("design-b-button").addEventListener("click", () => {
   syncDesignButtons();
   refresh();
 });
-el("view-3d-button").addEventListener("click", () => {
+function toggle3d() {
   view3dOn = !view3dOn;
-  el("view-3d-button").classList.toggle("active", view3dOn);
+  el("view-3d-button")?.classList.toggle("active", view3dOn);
+  const toolbar3d = el("toolbar-3d");
+  if (toolbar3d) {
+    toolbar3d.classList.toggle("active", view3dOn);
+    toolbar3d.setAttribute("aria-pressed", String(view3dOn));
+  }
   if (map) map.setPitch(view3dOn ? 60 : 0);
-});
+}
+el("view-3d-button").addEventListener("click", toggle3d);
+el("toolbar-3d")?.addEventListener("click", toggle3d);
 for (const id of [
   "road-width",
   "probe-height",
@@ -884,7 +964,7 @@ for (const id of [
   el(id).addEventListener("input", () => refresh());
   el(id).addEventListener("change", () => refresh());
 }
-setMode("draw");
+setTool("move");
 
 window.__styleLoaded = null;
 window.__styleName = null;
@@ -900,7 +980,7 @@ if (!window.maplibregl) {
     attributionControl: { compact: false },
   });
   window.__shellMap = map;
-  map.dragPan.disable();
+  setTool(toolMode);
   map.doubleClickZoom.disable();
 
   const primaryTimer = window.setTimeout(() => {
@@ -928,11 +1008,11 @@ if (!window.maplibregl) {
 
   map.on("click", handleMapClick);
   map.on("dblclick", () => {
-    if (mode !== "draw" || closed) return;
+    if (toolMode !== "draw" || closed) return;
     tryClose();
   });
   map.on("mousedown", (event) => {
-    if (!closed || mode !== "draw" || ring.length === 0) return;
+    if (!closed || (toolMode !== "draw" && toolMode !== "move") || ring.length === 0) return;
     const nearest = nearestVertexIndex(event.point);
     if (nearest.index >= 0 && nearest.distance <= 10) {
       draggingVertex = nearest.index;
@@ -948,7 +1028,8 @@ if (!window.maplibregl) {
     if (draggingVertex < 0) return;
     draggingVertex = -1;
     suppressNextClick = true;
-    if (closed) map.dragPan.enable();
+    if (toolMode === "draw" && !closed) map.dragPan.disable();
+    else map.dragPan.enable();
     refresh();
     void requestSurroundingsForPlot();
   });
@@ -961,7 +1042,8 @@ window.__shellState = () => ({
   ring: ring.map((point) => [...point]),
   edgeClasses: [...edgeClasses],
   closed,
-  mode,
+  mode: toolMode,
+  toolMode,
   styleLoaded: window.__styleLoaded,
 });
 

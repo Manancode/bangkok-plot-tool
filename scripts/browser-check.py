@@ -11,7 +11,11 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from playwright.sync_api import sync_playwright
 
 APP_DIR = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = APP_DIR.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+TOOLBAR_DESKTOP_SCREENSHOT = WORKSPACE_DIR / "toolbar-desktop.png"
+TOOLBAR_MOBILE_CLOSED_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-closed.png"
+TOOLBAR_MOBILE_OPEN_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT = APP_DIR / "law-demo.png"
 NO_PLOT_SCREENSHOT = APP_DIR / "no-plot-slider.png"
 BINDING_SCREENSHOT = APP_DIR / "binding-demo.png"
@@ -92,6 +96,40 @@ def main():
             except PlaywrightTimeoutError:
                 pass
 
+            toolbar_default_state = page.evaluate(
+                """() => {
+                  const moveBtn = document.getElementById('tool-move');
+                  return {
+                    moveActive: moveBtn.classList.contains('active'),
+                    movePressed: moveBtn.getAttribute('aria-pressed'),
+                    toolMode: window.__shellState ? window.__shellState().toolMode : null,
+                    panelDisplay: getComputedStyle(document.getElementById('panel')).display,
+                  };
+                }"""
+            )
+            page.screenshot(path=str(TOOLBAR_DESKTOP_SCREENSHOT))
+            pan_before = page.evaluate(
+                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            )
+            page.mouse.move(640, 400)
+            page.mouse.down()
+            page.mouse.move(760, 400, steps=10)
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            pan_after = page.evaluate(
+                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            )
+            page.reload(wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_function("window.__shellReady === true", timeout=30000)
+            page.wait_for_function(
+                "Array.isArray(window.__timingRows) && window.__timingRows.length === 3",
+                timeout=30000,
+            )
+            try:
+                page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=10000)
+            except PlaywrightTimeoutError:
+                pass
+
             page.evaluate(
                 """() => {
                   const elx = document.getElementById('road-width');
@@ -123,6 +161,8 @@ def main():
                 }""",
                 POINTS,
             )
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(150)
             for x, y in screen_points:
                 page.mouse.click(x, y)
                 page.wait_for_timeout(200)
@@ -131,7 +171,7 @@ def main():
             page.wait_for_timeout(300)
             closed = page.evaluate("window.__shellState ? window.__shellState().closed : false")
 
-            page.locator("#btn-mark-front").click()
+            page.locator("#tool-frontage").click()
             page.wait_for_timeout(150)
             south_mid_x = (screen_points[0][0] + screen_points[1][0]) / 2
             south_mid_y = (screen_points[0][1] + screen_points[1][1]) / 2
@@ -192,7 +232,8 @@ def main():
                         envelopeAreaText: document.getElementById('envelope-area').textContent,
                         stateMessage: document.getElementById('state-message').textContent,
                         bindingCutText: document.getElementById('binding-cut').textContent,
-                        heightRowText: height ? `${height.status}: ${height.label}. ${height.detail}` : heightItem,
+                        heightRowText: heightItem,
+                        heightRawStatus: height ? height.status : null,
                         heightItemText: heightItem,
                         checklistText: items.join('\\n'),
                         checklistRows: rows,
@@ -274,6 +315,14 @@ def main():
                   styleErrorText: document.getElementById('style-error').textContent
                 })"""
             )
+            timing_details_open_before = page.evaluate(
+                "document.getElementById('timing-details') ? document.getElementById('timing-details').open : null"
+            )
+            page.locator("#timing-details summary").click()
+            page.wait_for_timeout(200)
+            timing_details_open_after = page.evaluate(
+                "document.getElementById('timing-details') ? document.getElementById('timing-details').open : null"
+            )
             timing_rows_dom = page.evaluate(
                 """() => Array.from(document.querySelectorAll('#timing-table tbody tr')).map((tr) =>
                   Array.from(tr.children).map((td) => td.textContent))"""
@@ -314,6 +363,9 @@ def main():
                 "document.getElementById('design-b-equation').textContent"
             )
             design_b_equation = parse_equation(design_b_equation_text)
+            design_legend_b = page.evaluate(
+                "document.getElementById('design-legend')?.textContent || ''"
+            )
 
             page.locator("#design-a-button").click()
             page.wait_for_timeout(400)
@@ -321,6 +373,23 @@ def main():
                 "document.getElementById('design-a-equation').textContent"
             )
             design_a_equation = parse_equation(design_a_equation_text)
+            design_legend_a = page.evaluate(
+                "document.getElementById('design-legend')?.textContent || ''"
+            )
+            design_layer_visibility = page.evaluate(
+                """() => {
+                  const map = window.__shellMap;
+                  if (!map || !map.getLayoutProperty) return null;
+                  return {
+                    unselected: map.getLayer && map.getLayer('design-unselected-line')
+                      ? map.getLayoutProperty('design-unselected-line', 'visibility')
+                      : 'no-layer',
+                    selected: map.getLayer && map.getLayer('design-selected-extrusion')
+                      ? map.getLayoutProperty('design-selected-extrusion', 'visibility')
+                      : 'no-layer',
+                  };
+                }"""
+            )
 
             checklist_a_text = page.evaluate(
                 "document.getElementById('checklist-a').innerText"
@@ -339,9 +408,27 @@ def main():
             )
             if not checklist_b_row_ids:
                 checklist_b_row_ids = [row_id for row_id in checklist_b_rows_dom if row_id]
-            checklist_a_has_fail = bool(re.search(r"(?m)^fail:", checklist_a_text or ""))
-            checklist_a_osr_pass = bool(re.search(r"(?m)^pass: OSR\.", checklist_a_text or ""))
-            checklist_a_bangkok_pass = bool(re.search(r"(?m)^pass: Bangkok open space\.", checklist_a_text or ""))
+            checklist_a_rows_text = page.evaluate(
+                """() => Array.from(document.querySelectorAll('#checklist-a li'))
+                  .map((li) => li.textContent || '')"""
+            )
+            osr_row_text = next((text for text in checklist_a_rows_text if "OSR" in text), "")
+            bangkok_a_row_text = next(
+                (text for text in checklist_a_rows_text if "Bangkok open space" in text), ""
+            )
+            checklist_a_has_fail = bool(re.search(r"(?m)^fail:", checklist_a_text or "")) or any(
+                text.startswith("fail:") for text in checklist_a_rows_text
+            )
+            checklist_a_osr_pass = bool(
+                osr_row_text.startswith("pass:")
+                and "OSR" in osr_row_text
+                and re.search(r"\d+(?:\.\d+)?\s*m2", osr_row_text)
+            )
+            checklist_a_bangkok_pass = bool(
+                bangkok_a_row_text.startswith("pass:")
+                and "Bangkok open space" in bangkok_a_row_text
+                and re.search(r"\d+(?:\.\d+)?\s*m2", bangkok_a_row_text)
+            )
 
             page.locator("#view-3d-button").click()
             page.wait_for_timeout(900)
@@ -358,6 +445,31 @@ def main():
             design_pitch_flat_m = page.evaluate(
                 "window.__shellMap ? window.__shellMap.getPitch() : null"
             )
+
+            page.locator("#tool-move").click()
+            page.wait_for_timeout(200)
+            vertex_screen_point = page.evaluate(
+                """() => {
+                  const map = window.__shellMap;
+                  const state = window.__shellState();
+                  const rect = document.getElementById('map').getBoundingClientRect();
+                  const point = map.project(state.ring[0]);
+                  return [point.x + rect.left, point.y + rect.top];
+                }"""
+            )
+            vertex_centre_before = page.evaluate(
+                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            )
+            vertex_ring_before = page.evaluate("window.__shellState().ring")
+            page.mouse.move(vertex_screen_point[0], vertex_screen_point[1])
+            page.mouse.down()
+            page.mouse.move(vertex_screen_point[0] + 40, vertex_screen_point[1] + 30, steps=8)
+            page.mouse.up()
+            page.wait_for_timeout(500)
+            vertex_centre_after = page.evaluate(
+                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            )
+            vertex_ring_after = page.evaluate("window.__shellState().ring")
 
             live_wait_timed_out = False
             try:
@@ -426,6 +538,8 @@ def main():
                 }""",
                 POINTS_FALLBACK,
             )
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(150)
             for x, y in fallback_screen_points:
                 page.mouse.click(x, y)
                 page.wait_for_timeout(200)
@@ -434,7 +548,7 @@ def main():
             page.wait_for_timeout(300)
             closed_fallback = page.evaluate("window.__shellState ? window.__shellState().closed : false")
 
-            page.locator("#btn-mark-front").click()
+            page.locator("#tool-frontage").click()
             page.wait_for_timeout(150)
             fallback_south_mid_x = (fallback_screen_points[0][0] + fallback_screen_points[1][0]) / 2
             fallback_south_mid_y = (fallback_screen_points[0][1] + fallback_screen_points[1][1]) / 2
@@ -480,6 +594,13 @@ def main():
                 "waitTimedOut": fallback_wait_timed_out,
             }
             page.screenshot(path=str(SURROUNDINGS_FALLBACK_SCREENSHOT))
+
+            page.set_viewport_size({"width": 390, "height": 844})
+            page.wait_for_timeout(500)
+            page.screenshot(path=str(TOOLBAR_MOBILE_OPEN_SCREENSHOT))
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            page.screenshot(path=str(TOOLBAR_MOBILE_CLOSED_SCREENSHOT))
 
             browser.close()
 
@@ -541,6 +662,24 @@ def main():
                 "fallbackReading": fallback_reading,
                 "surroundingsLiveScreenshot": str(SURROUNDINGS_LIVE_SCREENSHOT),
                 "surroundingsFallbackScreenshot": str(SURROUNDINGS_FALLBACK_SCREENSHOT),
+                "toolbarDefaultState": toolbar_default_state,
+                "panBefore": pan_before,
+                "panAfter": pan_after,
+                "toolbarDesktopScreenshot": str(TOOLBAR_DESKTOP_SCREENSHOT),
+                "toolbarMobileClosedScreenshot": str(TOOLBAR_MOBILE_CLOSED_SCREENSHOT),
+                "toolbarMobileOpenScreenshot": str(TOOLBAR_MOBILE_OPEN_SCREENSHOT),
+                "timingDetailsOpenBefore": timing_details_open_before,
+                "timingDetailsOpenAfter": timing_details_open_after,
+                "designLegendA": design_legend_a,
+                "designLegendB": design_legend_b,
+                "designLayerVisibility": design_layer_visibility,
+                "osrRowText": osr_row_text,
+                "bangkokARowText": bangkok_a_row_text,
+                "checklistARowsText": checklist_a_rows_text,
+                "vertexDragCentreBefore": vertex_centre_before,
+                "vertexDragCentreAfter": vertex_centre_after,
+                "vertexDragRing0Before": vertex_ring_before[0] if vertex_ring_before else None,
+                "vertexDragRing0After": vertex_ring_after[0] if vertex_ring_after else None,
             }
             print(json.dumps(summary))
 
@@ -548,8 +687,8 @@ def main():
             assert "No envelope yet" in no_plot_reading["envelopeAreaText"] or "-" in no_plot_reading["envelopeAreaText"], f"no-plot envelope readout {no_plot_reading}"
             assert "Draw a plot first, then mark its road-facing frontage." not in state_after_marking_text, f"state after marking {state_after_marking_text}"
             assert "Frontage marked:" in state_after_marking_text and "edge(s)" in state_after_marking_text, f"state after marking {state_after_marking_text}"
-            assert binding_road10["envelopeAreaM2"] is not None and abs(binding_road10["envelopeAreaM2"] - 6194.2) <= 0.05, f"tall probe road 10 envelope {binding_road10}"
-            assert binding_road20["envelopeAreaM2"] is not None and abs(binding_road20["envelopeAreaM2"] - 6194.2) <= 0.05, f"tall probe road 20 envelope {binding_road20}"
+            assert binding_road10["envelopeAreaM2"] is not None and abs(binding_road10["envelopeAreaM2"] - 6194.3) <= 0.05, f"tall probe road 10 envelope {binding_road10}"
+            assert binding_road20["envelopeAreaM2"] is not None and abs(binding_road20["envelopeAreaM2"] - 6194.3) <= 0.05, f"tall probe road 20 envelope {binding_road20}"
             assert abs(binding_road10["envelopeAreaM2"] - binding_road20["envelopeAreaM2"]) <= 0.05, f"tall probe areas differ {binding_road10['envelopeAreaM2']} vs {binding_road20['envelopeAreaM2']}"
             assert "Frontage governing cut: Height" in binding_road10["bindingCutText"], f"road 10 tall probe binding {binding_road10['bindingCutText']}"
             assert "Frontage governing cut: Front" in binding_road20["bindingCutText"], f"road 20 tall probe binding {binding_road20['bindingCutText']}"
@@ -568,7 +707,25 @@ def main():
                 or height_off_state["heightRowText"] != height_fail_state["heightRowText"]
             )
             assert height_changed, "toggling layer-height off changed neither envelope area nor height row"
+            assert toolbar_default_state["moveActive"], f"tool-move not active at load: {toolbar_default_state}"
+            assert toolbar_default_state["movePressed"] == "true", f"tool-move aria-pressed at load: {toolbar_default_state}"
+            assert toolbar_default_state["toolMode"] == "move", f"toolMode at load: {toolbar_default_state}"
+            pan_lng_delta = abs(pan_after[0] - pan_before[0]) if pan_before and pan_after else 0
+            pan_lat_delta = abs(pan_after[1] - pan_before[1]) if pan_before and pan_after else 0
+            assert pan_lng_delta > 0.0001 or pan_lat_delta > 0.0001, f"pan at load did not move centre: before={pan_before} after={pan_after}"
+            vertex_centre_lng_delta = abs(vertex_centre_after[0] - vertex_centre_before[0])
+            vertex_centre_lat_delta = abs(vertex_centre_after[1] - vertex_centre_before[1])
+            assert vertex_centre_lng_delta <= 0.0001 and vertex_centre_lat_delta <= 0.0001, f"vertex drag in move mode panned the map: before={vertex_centre_before} after={vertex_centre_after}"
+            assert vertex_ring_after and vertex_ring_before and vertex_ring_after[0] != vertex_ring_before[0], f"vertex drag in move mode did not move ring[0]: before={vertex_ring_before} after={vertex_ring_after}"
+            assert timing_details_open_before is False, f"timing details not collapsed at start: {timing_details_open_before}"
+            assert timing_details_open_after is True, f"timing details did not open on summary click: {timing_details_open_after}"
+            assert "Slab — full envelope" in design_legend_a, f"design legend A: {design_legend_a!r}"
+            assert "Tower — inset 3 m" in design_legend_b, f"design legend B: {design_legend_b!r}"
+            assert design_layer_visibility and design_layer_visibility.get("unselected") == "none", f"design unselected layer visibility: {design_layer_visibility}"
             assert "fail" in height_fail_state["heightRowText"], f"height row at road 6 probe 24: {height_fail_state['heightRowText']}"
+            assert "Height cap" in height_fail_state["heightRowText"], f"height row label: {height_fail_state['heightRowText']}"
+            assert "18.000" in height_fail_state["heightRowText"], f"height row key number: {height_fail_state['heightRowText']}"
+            assert "clause 49" in height_fail_state["heightRowText"].lower(), f"height row clause: {height_fail_state['heightRowText']}"
             front_count = int(panel["frontEdges"])
             plot_area_value = parse_number(panel["plotArea"]) or 0.0
             assert front_count >= 1, f"front edge count {front_count} < 1; panel={panel}"

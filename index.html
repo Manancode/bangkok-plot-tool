@@ -15,6 +15,16 @@
   #panel h2 { font-size: 13px; margin: 10px 0 4px; }
   #panel p { font-size: 12px; line-height: 1.35; margin: 5px 0; }
   #map { position: fixed; inset: 0; width: 100vw; height: 100dvh; min-width: 0; z-index: 0; }
+  #toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; background: #f7f7f2; border-radius: 16px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
+  #toolbar button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; padding: 0; display: flex; align-items: center; justify-content: center; border: 1px solid #bbb; border-radius: 12px; background: #fff; color: #1c1c1c; }
+  #toolbar button.active { outline: 2px solid #1c1c1c; background: #1c1c1c; color: #fff; }
+  #toolbar svg { width: 22px; height: 22px; flex-shrink: 0; }
+  @media (max-width: 640px) {
+    #toolbar { top: auto; bottom: 12px; left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); overflow-x: auto; box-sizing: border-box; gap: 6px; }
+  }
+  .checklist-numbers { font-weight: 400; }
+  .checklist-clause { display: block; font-size: 10px; font-weight: 400; color: #666; }
+  #timing-details summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-size: 12px; }
   @media (min-width: 641px) and (max-width: 1024px) {
     #panel { width: min(340px, calc(100vw - 24px)); }
   }
@@ -55,10 +65,19 @@
 </head>
 <body>
 <button id="panel-toggle" type="button" aria-label="Toggle panel" aria-expanded="true">&#9776;</button>
+<div id="toolbar" role="toolbar" aria-label="Map tools">
+  <button id="tool-move" type="button" class="active" aria-label="Move (pan map)" title="Move (pan map)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v18M3 12h18M12 3L9 6m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3M3 12l3 3M21 12l-3-3m3 3-3 3"/></svg></button>
+  <button id="tool-draw" type="button" aria-label="Draw plot" title="Draw plot" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg></button>
+  <button id="toolbar-close" type="button" aria-label="Close plot" title="Close plot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 5v8l-8 5-8-5V8l8-5z"/><path d="M9.5 9.5l5 5m0-5-5 5"/></svg></button>
+  <button id="toolbar-undo" type="button" aria-label="Undo last point" title="Undo last point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+  <button id="tool-frontage" type="button" aria-label="Mark frontage edge" title="Mark frontage edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 19h18"/><path d="M6 14v5M12 14v5M18 14v5"/></svg></button>
+  <button id="tool-rear" type="button" aria-label="Mark rear edge" title="Mark rear edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 5h18"/><path d="M6 5v5M12 5v5M18 5v5"/></svg></button>
+  <button id="toolbar-3d" type="button" aria-label="Toggle 3D view" title="Toggle 3D view" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/></svg></button>
+</div>
 <aside id="panel">
   <h1>Law shell and designs</h1>
   <div id="style-error" role="alert"></div>
-  <p>Draw mode is the default. Click the map to add vertices. Close with Close plot, a double click, or a click near the first vertex. Drag a vertex dot after closing.</p>
+  <p>Move is the default. Drag the map to pan. Choose Draw plot, click the map to add vertices, then close with Close plot, a double click, or a click near the first vertex. Drag a vertex dot after closing.</p>
   <div class="row">
     <button id="btn-draw" type="button">Draw plot</button>
     <button id="btn-close" type="button">Close plot</button>
@@ -84,7 +103,8 @@
 
   <h2>Law inputs</h2>
   <p class="note">Demo distances are replaced by clause based distances in this step.</p>
-  <label for="road-width">Facing road width</label>
+  <label for="road-width">Facing road width — your road in metres</label>
+  <p class="note">The road itself does not change. This only tells the tool its width.</p>
   <input id="road-width" type="range" min="3" max="40" step="0.5" value="15">
   <span id="road-width-readout">15.0 m</span>
   <div id="road-band-readout">Bangkok Building Control Ordinance clause 50.</div>
@@ -113,6 +133,7 @@
       <button id="design-b-button" type="button">Design B tower</button>
       <button id="view-3d-button" type="button">View 3D</button>
     </div>
+    <p id="design-legend" class="note">Showing Slab — full envelope. Tower inset 3 m is hidden.</p>
     <p id="design-a-equation" class="design-equation">No envelope yet</p>
     <p id="design-b-equation" class="design-equation">No envelope yet</p>
     <h2>Design A checklist</h2>
@@ -129,7 +150,7 @@
   <p class="note">Note: MR55 largest floor denominator conflict is unresolved in this step.</p>
   <p class="note">Sample fallback renders on load and whenever live OpenStreetMap fetch fails. Live fetch covers building ways only. Multipolygon relation buildings are omitted.</p>
 
-  <h2>Browser timing</h2>
+  <details id="timing-details"><summary>Kernel timing (browser)</summary>
   <table id="timing-table">
     <caption>browser timing: median of 5 runs per shape, performance.now in this browser</caption>
     <thead>
@@ -137,6 +158,7 @@
     </thead>
     <tbody></tbody>
   </table>
+  </details>
 </aside>
 <div id="map"></div>
 <script type="module" src="./src/main.mjs"></script>
