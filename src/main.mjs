@@ -847,6 +847,11 @@ function handleMapClick(event) {
   refresh();
 }
 
+el("panel-toggle").addEventListener("click", () => {
+  const panel = el("panel");
+  const closed = panel.classList.toggle("panel-closed");
+  el("panel-toggle").setAttribute("aria-expanded", String(!closed));
+});
 el("btn-draw").addEventListener("click", () => setMode("draw"));
 el("btn-mark-front").addEventListener("click", () => setMode("mark-front"));
 el("btn-mark-rear").addEventListener("click", () => setMode("mark-rear"));

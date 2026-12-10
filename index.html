@@ -8,23 +8,31 @@
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <style>
   html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
-  body { display: flex; }
-  #panel { width: 360px; flex: 0 0 360px; padding: 10px 12px; box-sizing: border-box; overflow-y: auto; background: #f7f7f2; color: #1c1c1c; }
+  #panel-toggle { position: fixed; top: 12px; left: 12px; width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 30; border-radius: 12px; border: 1px solid #bbb; background: #f7f7f2; color: #1c1c1c; font-size: 20px; line-height: 1; padding: 0; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
+  #panel { position: fixed; left: 12px; top: 72px; width: 360px; max-height: calc(100vh - 96px); padding: 10px 12px; box-sizing: border-box; overflow-y: auto; background: #f7f7f2; color: #1c1c1c; border-radius: 16px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); z-index: 20; }
+  #panel.panel-closed { display: none; }
   #panel h1 { font-size: 15px; margin: 0 0 4px; }
   #panel h2 { font-size: 13px; margin: 10px 0 4px; }
   #panel p { font-size: 12px; line-height: 1.35; margin: 5px 0; }
-  #map { flex: 1; min-width: 0; }
+  #map { position: fixed; inset: 0; width: 100vw; height: 100dvh; min-width: 0; z-index: 0; }
+  @media (min-width: 641px) and (max-width: 1024px) {
+    #panel { width: min(340px, calc(100vw - 24px)); }
+  }
+  @media (max-width: 640px) {
+    #panel { left: 12px; right: 12px; width: auto; max-width: calc(100vw - 24px); top: 72px; max-height: 75dvh; overflow-y: auto; }
+  }
   #style-error { display: none; background: #b42318; color: #fff; padding: 8px 10px; font-size: 12px; }
   #message { min-height: 1.1em; color: #8a3324; font-size: 12px; }
-  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; }
-  button { padding: 4px 8px; cursor: pointer; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 8px; margin: 5px 0; }
+  button { padding: 4px 8px; cursor: pointer; font-size: 12px; min-height: 44px; }
+  #panel button { min-height: 44px; }
   button.active { outline: 2px solid #1c1c1c; }
   .readout { display: flex; justify-content: space-between; font-size: 12px; padding: 1px 0; border-bottom: 1px solid #ddd; }
   .distances { display: flex; gap: 8px; }
   .distances .field { flex: 1; }
   label { display: block; font-size: 11px; margin: 2px 0 1px; }
   input[type="number"] { width: 100%; box-sizing: border-box; padding: 3px; }
-  input[type="range"] { width: 62%; box-sizing: border-box; vertical-align: middle; }
+  input[type="range"] { width: 100%; box-sizing: border-box; vertical-align: middle; min-height: 44px; }
   .law-toggle { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; margin: 4px 0; }
   .law-toggle input { margin-top: 2px; }
   .law-toggle label { font-size: 12px; margin: 0; }
@@ -46,6 +54,7 @@
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
 </head>
 <body>
+<button id="panel-toggle" type="button" aria-label="Toggle panel" aria-expanded="true">&#9776;</button>
 <aside id="panel">
   <h1>Law shell and designs</h1>
   <div id="style-error" role="alert"></div>

@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+import functools
+import json
+import socket
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+APP_DIR = Path(__file__).resolve().parent.parent
+WORKSPACE_DIR = APP_DIR.parent
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+SCREENSHOT_1280 = WORKSPACE_DIR / "responsive-1280.png"
+SCREENSHOT_390_CLOSED = WORKSPACE_DIR / "responsive-390-closed.png"
+SCREENSHOT_390_OPEN = WORKSPACE_DIR / "responsive-390-open.png"
+SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def load_page(browser, port, width, height):
+    console_errors = []
+    page = browser.new_page(viewport={"width": width, "height": height})
+
+    def on_console(message):
+        if message.type == "error":
+            console_errors.append(message.text)
+
+    def on_page_error(error):
+        console_errors.append(str(error))
+
+    page.on("console", on_console)
+    page.on("pageerror", on_page_error)
+    page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="domcontentloaded", timeout=60000)
+    page.wait_for_function("window.__shellMap", timeout=60000)
+    page.wait_for_function("window.__shellReady === true", timeout=60000)
+    page.wait_for_function(
+        "Array.isArray(window.__timingRows) && window.__timingRows.length === 3",
+        timeout=60000,
+    )
+    try:
+        page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=15000)
+    except PlaywrightTimeoutError:
+        pass
+    return page, console_errors
+
+
+def measure(page, screenshot, console_errors, viewport):
+    panel_box = page.locator("#panel").bounding_box()
+    canvas_box = page.locator("#map canvas").first.bounding_box()
+    toggle = page.evaluate(
+        """() => ({
+          ariaExpanded: document.getElementById('panel-toggle').getAttribute('aria-expanded'),
+          panelDisplay: getComputedStyle(document.getElementById('panel')).display,
+          panelVisible: document.getElementById('panel').offsetParent !== null || getComputedStyle(document.getElementById('panel')).display !== 'none',
+        })"""
+    )
+    page.screenshot(path=str(screenshot))
+    return {
+        "viewport": viewport,
+        "panelBox": panel_box,
+        "canvasBox": canvas_box,
+        "toggleAriaExpanded": toggle["ariaExpanded"],
+        "panelDisplay": toggle["panelDisplay"],
+        "panelVisible": panel_box is not None and toggle["panelDisplay"] != "none",
+        "screenshot": str(screenshot),
+        "consoleErrors": list(console_errors),
+    }
+
+
+def main():
+    port = free_port()
+    handler = functools.partial(QuietHandler, directory=str(APP_DIR))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    results = {}
+    failures = []
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=CHROME,
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--enable-unsafe-swiftshader",
+                    "--use-angle=swiftshader",
+                ],
+            )
+            page, errors = load_page(browser, port, 1280, 800)
+            results["1280x800"] = measure(page, SCREENSHOT_1280, errors, {"width": 1280, "height": 800})
+            page.close()
+
+            page, errors = load_page(browser, port, 390, 844)
+            before = measure(page, WORKSPACE_DIR / "responsive-390-open.png", errors, {"width": 390, "height": 844})
+            results["390x844-before-toggle"] = before
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            closed = measure(page, SCREENSHOT_390_CLOSED, errors, {"width": 390, "height": 844})
+            closed["canvasWidthBeforeToggle"] = (before["canvasBox"] or {}).get("width")
+            results["390x844-closed"] = closed
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            results["390x844-open"] = measure(page, SCREENSHOT_390_OPEN, errors, {"width": 390, "height": 844})
+            page.close()
+
+            page, errors = load_page(browser, port, 768, 1024)
+            results["768x1024"] = measure(page, SCREENSHOT_768, errors, {"width": 768, "height": 1024})
+            page.close()
+            browser.close()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    desktop = results.get("1280x800", {})
+    if not desktop.get("panelVisible"):
+        failures.append(f"1280 panel not visible by default {desktop}")
+    closed = results.get("390x844-closed", {})
+    if closed.get("panelBox") is not None or closed.get("panelDisplay") != "none":
+        failures.append(f"390 closed panel not hidden {closed}")
+    closed_canvas = closed.get("canvasBox") or {}
+    if abs((closed_canvas.get("width") or 0) - 390) > 1:
+        failures.append(f"390 closed canvas width != viewport width {closed_canvas}")
+    if closed.get("canvasWidthBeforeToggle") is not None and closed_canvas.get("width") is not None:
+        if abs(closed_canvas["width"] - closed["canvasWidthBeforeToggle"]) > 1:
+            failures.append(f"390 canvas width changed on toggle {closed['canvasWidthBeforeToggle']} -> {closed_canvas.get('width')}")
+    opened = results.get("390x844-open", {})
+    opened_panel = opened.get("panelBox") or {}
+    if not opened.get("panelVisible"):
+        failures.append(f"390 open panel not visible {opened}")
+    if (opened_panel.get("width") or 9999) > 366:
+        failures.append(f"390 open panel width > 366 {opened_panel}")
+    if (opened_panel.get("height") or 9999) > 0.75 * 844:
+        failures.append(f"390 open panel height > 0.75*844 {opened_panel}")
+    tablet = results.get("768x1024", {})
+    tablet_panel = tablet.get("panelBox") or {}
+    if not tablet.get("panelVisible"):
+        failures.append(f"768 panel not visible {tablet}")
+    if (tablet_panel.get("width") or 9999) > 342:
+        failures.append(f"768 panel width > 340 plus tolerance {tablet_panel}")
+
+    print(json.dumps({"viewports": results, "failures": failures}))
+    assert not failures, failures
+    for key, entry in results.items():
+        assert not entry["consoleErrors"], f"console errors in {key} {entry['consoleErrors']}"
+
+
+if __name__ == "__main__":
+    main()
