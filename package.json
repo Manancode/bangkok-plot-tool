@@ -1,0 +1,9 @@
+{
+  "name": "bangkok-zone-y5-envelope-tool",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "check": "python3 scripts/browser-check.py"
+  }
+}

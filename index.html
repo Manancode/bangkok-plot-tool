@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step 5 surroundings</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  body { display: flex; }
+  #panel { width: 360px; flex: 0 0 360px; padding: 10px 12px; box-sizing: border-box; overflow-y: auto; background: #f7f7f2; color: #1c1c1c; }
+  #panel h1 { font-size: 15px; margin: 0 0 4px; }
+  #panel h2 { font-size: 13px; margin: 10px 0 4px; }
+  #panel p { font-size: 12px; line-height: 1.35; margin: 5px 0; }
+  #map { flex: 1; min-width: 0; }
+  #style-error { display: none; background: #b42318; color: #fff; padding: 8px 10px; font-size: 12px; }
+  #message { min-height: 1.1em; color: #8a3324; font-size: 12px; }
+  .row { display: flex; flex-wrap: wrap; gap: 6px; margin: 5px 0; }
+  button { padding: 4px 8px; cursor: pointer; font-size: 12px; }
+  button.active { outline: 2px solid #1c1c1c; }
+  .readout { display: flex; justify-content: space-between; font-size: 12px; padding: 1px 0; border-bottom: 1px solid #ddd; }
+  .distances { display: flex; gap: 8px; }
+  .distances .field { flex: 1; }
+  label { display: block; font-size: 11px; margin: 2px 0 1px; }
+  input[type="number"] { width: 100%; box-sizing: border-box; padding: 3px; }
+  input[type="range"] { width: 62%; box-sizing: border-box; vertical-align: middle; }
+  .law-toggle { display: flex; align-items: flex-start; gap: 6px; font-size: 12px; margin: 4px 0; }
+  .law-toggle input { margin-top: 2px; }
+  .law-toggle label { font-size: 12px; margin: 0; }
+  #road-band-readout { font-size: 12px; line-height: 1.35; background: #fff; border: 1px solid #ddd; padding: 6px 8px; margin: 4px 0 8px; }
+  #state-message, #binding-cut { font-size: 12px; line-height: 1.35; background: #fff; border: 1px solid #ddd; padding: 6px 8px; margin: 4px 0 8px; }
+  #checklist-panel { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 11px; line-height: 1.4; }
+  #checklist-panel li { border-bottom: 1px solid #ddd; padding: 5px 0; }
+  #checklist-panel li.checklist-fail { color: #b42318; font-weight: 600; }
+  .design-checklist { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 11px; line-height: 1.4; }
+  .design-checklist li { border-bottom: 1px solid #ddd; padding: 5px 0; }
+  .design-checklist li.checklist-fail { color: #b42318; font-weight: 600; }
+  .design-equation { font-size: 12px; line-height: 1.35; background: #fff; border: 1px solid #ddd; padding: 6px 8px; margin: 4px 0 8px; }
+  .note { font-size: 11px; line-height: 1.4; color: #444; }
+  table { border-collapse: collapse; width: 100%; font-size: 10px; table-layout: fixed; }
+  th, td { border: 1px solid #bbb; padding: 3px 2px; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  caption { font-size: 12px; text-align: left; padding: 4px 0; }
+</style>
+<script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+</head>
+<body>
+<aside id="panel">
+  <h1>Law shell and designs</h1>
+  <div id="style-error" role="alert"></div>
+  <p>Draw mode is the default. Click the map to add vertices. Close with Close plot, a double click, or a click near the first vertex. Drag a vertex dot after closing.</p>
+  <div class="row">
+    <button id="btn-draw" type="button">Draw plot</button>
+    <button id="btn-close" type="button">Close plot</button>
+    <button id="btn-undo" type="button">Undo</button>
+  </div>
+  <div class="row">
+    <button id="btn-mark-front" type="button">Mark frontage</button>
+    <button id="btn-mark-rear" type="button">Mark rear</button>
+  </div>
+  <div id="message" aria-live="polite"></div>
+
+  <h2>Readouts</h2>
+  <div class="readout"><span>Vertices</span><span id="vertex-count">0</span></div>
+  <div class="readout"><span>Front edges</span><span id="front-count">0</span></div>
+  <div class="readout"><span>Rear edges</span><span id="rear-count">0</span></div>
+  <div class="readout"><span>Plot area</span><span id="plot-area">0 m2</span></div>
+  <div class="readout"><span>Perimeter</span><span id="perimeter">0 m</span></div>
+  <div class="readout"><span>Envelope area</span><span id="envelope-area">No envelope yet</span></div>
+  <div class="readout"><span id="surroundings-label">Surroundings: Sample fallback (bundled demo area near Rama 9)</span></div>
+  <p class="note">Surroundings height assumption: height tag when present, else building:levels times 3 m, else 3 m. Way buildings only. Multipolygon relation buildings are omitted.</p>
+  <div id="state-message" aria-live="polite"></div>
+  <div id="binding-cut" aria-live="polite">Binding cut: binding not assessed until frontage is marked.</div>
+
+  <h2>Law inputs</h2>
+  <p class="note">Demo distances are replaced by clause based distances in this step.</p>
+  <label for="road-width">Facing road width</label>
+  <input id="road-width" type="range" min="3" max="40" step="0.5" value="15">
+  <span id="road-width-readout">15.0 m</span>
+  <div id="road-band-readout">Bangkok Building Control Ordinance clause 50.</div>
+
+  <label for="probe-height">Probe height is a test building height for checklist and height mask. It is not a proposal.</label>
+  <input id="probe-height" type="range" min="3" max="60" step="1" value="24">
+  <span id="probe-height-readout">24 m</span>
+
+  <h2>Law layers</h2>
+  <div class="law-toggle"><input id="layer-front" type="checkbox" checked><label for="layer-front">Clause 50 front setback</label></div>
+  <div class="law-toggle"><input id="layer-openings" type="checkbox" checked><label for="layer-openings">Clause 54 openings proxy, side and rear</label></div>
+  <div class="law-toggle"><input id="layer-around" type="checkbox" checked><label for="layer-around">Clause 55 around proxy, side and rear</label></div>
+  <div class="law-toggle"><input id="layer-height" type="checkbox" checked><label for="layer-height">Clause 49 height feasibility</label></div>
+
+  <h2>Checklist</h2>
+  <ul id="checklist-panel"></ul>
+
+  <div id="designs-panel">
+    <h2>Two concept massings inside the envelope</h2>
+    <p class="note">Design A is the envelope slab. Design B is the compact point tower. Design B uses a compact tower inset of 3.000 m beyond the envelope on all sides. The extra inset is a design parameter, not a law distance.</p>
+    <p class="note">Probe height changes the clause 49 masked envelope. It can therefore change design plate and floor count. Design height cap comes from the clause 49 uniform cap over the pre-mask envelope footprint.</p>
+    <label for="floor-height">Floor height assumption (metres per floor)</label>
+    <input id="floor-height" type="number" min="1" max="10" step="0.1" value="3.0">
+    <div class="row">
+      <button id="design-a-button" type="button" class="active">Design A slab</button>
+      <button id="design-b-button" type="button">Design B tower</button>
+      <button id="view-3d-button" type="button">View 3D</button>
+    </div>
+    <p id="design-a-equation" class="design-equation">No envelope yet</p>
+    <p id="design-b-equation" class="design-equation">No envelope yet</p>
+    <h2>Design A checklist</h2>
+    <ul id="checklist-a" class="design-checklist"></ul>
+    <h2>Design B checklist</h2>
+    <ul id="checklist-b" class="design-checklist"></ul>
+  </div>
+
+  <h2>Notes</h2>
+  <p class="note">Working basis MR56 2556, extension instrument unverified.</p>
+  <p class="note">Clause 49 height uses a simplified conservative model, not a surveyed permit calculation.</p>
+  <p class="note">Side and rear distances are a clause 54 and clause 55 proxy. No generic rear setback is modeled.</p>
+  <p class="note">FAR bonus excluded in this step.</p>
+  <p class="note">Note: MR55 largest floor denominator conflict is unresolved in this step.</p>
+  <p class="note">Sample fallback renders on load and whenever live OpenStreetMap fetch fails. Live fetch covers building ways only. Multipolygon relation buildings are omitted.</p>
+
+  <h2>Browser timing</h2>
+  <table id="timing-table">
+    <caption>browser timing: median of 5 runs per shape, performance.now in this browser</caption>
+    <thead>
+      <tr><th>Shape</th><th>JS m2</th><th>Python m2</th><th>Delta m2</th><th>Valid</th><th>Comp.</th><th>Median ms</th></tr>
+    </thead>
+    <tbody></tbody>
+  </table>
+</aside>
+<div id="map"></div>
+<script type="module" src="./src/main.mjs"></script>
+</body>
+</html>

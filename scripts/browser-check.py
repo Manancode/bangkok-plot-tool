@@ -1,0 +1,628 @@
+#!/usr/bin/env python3
+import functools
+import json
+import re
+import socket
+import threading
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import sync_playwright
+
+APP_DIR = Path(__file__).resolve().parent.parent
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+SCREENSHOT = APP_DIR / "law-demo.png"
+NO_PLOT_SCREENSHOT = APP_DIR / "no-plot-slider.png"
+BINDING_SCREENSHOT = APP_DIR / "binding-demo.png"
+DESIGNS_SCREENSHOT = APP_DIR / "designs-demo.png"
+SURROUNDINGS_LIVE_SCREENSHOT = APP_DIR / "surroundings-live.png"
+SURROUNDINGS_FALLBACK_SCREENSHOT = APP_DIR / "surroundings-fallback.png"
+POINTS = [
+    [100.5644, 13.7556],
+    [100.5656, 13.7556],
+    [100.565, 13.7566],
+]
+POINTS_FALLBACK = [
+    [100.5644, 13.7576],
+    [100.5656, 13.7576],
+    [100.565, 13.7586],
+]
+
+
+class QuietHandler(SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+def parse_number(text):
+    match = re.search(r"-?[0-9]+(?:\.[0-9]+)?", text or "")
+    return float(match.group(0)) if match else None
+
+
+def main():
+    port = free_port()
+    handler = functools.partial(QuietHandler, directory=str(APP_DIR))
+    server = ThreadingHTTPServer(("127.0.0.1", port), handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    console_errors = []
+    summary = {}
+    try:
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(
+                executable_path=CHROME,
+                headless=True,
+                args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--enable-unsafe-swiftshader",
+                    "--use-angle=swiftshader",
+                ],
+            )
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+
+            def on_console(message):
+                if message.type == "error":
+                    console_errors.append(message.text)
+
+            def on_page_error(error):
+                console_errors.append(str(error))
+
+            page.on("console", on_console)
+            page.on("pageerror", on_page_error)
+            page.goto(f"http://127.0.0.1:{port}/index.html", wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_function("window.__shellReady === true", timeout=30000)
+            page.wait_for_function(
+                "Array.isArray(window.__timingRows) && window.__timingRows.length === 3",
+                timeout=30000,
+            )
+            try:
+                page.wait_for_function("window.__styleLoaded !== null && window.__styleLoaded !== undefined", timeout=20000)
+            except PlaywrightTimeoutError:
+                pass
+            try:
+                page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=10000)
+            except PlaywrightTimeoutError:
+                pass
+
+            page.evaluate(
+                """() => {
+                  const elx = document.getElementById('road-width');
+                  elx.value = '6';
+                  elx.dispatchEvent(new Event('input', { bubbles: true }));
+                }"""
+            )
+            page.wait_for_timeout(250)
+            no_plot_reading = page.evaluate(
+                """() => ({
+                  stateMessage: document.getElementById('state-message').textContent,
+                  envelopeAreaText: document.getElementById('envelope-area').textContent,
+                  bindingCutText: document.getElementById('binding-cut').textContent,
+                  roadReadout: document.getElementById('road-width-readout').textContent,
+                  surroundingsLabel: document.getElementById('surroundings-label').textContent,
+                  contextState: window.__contextState || null,
+                })"""
+            )
+            page.screenshot(path=str(NO_PLOT_SCREENSHOT))
+
+            screen_points = page.evaluate(
+                """(pts) => {
+                  const map = window.__shellMap;
+                  const rect = document.getElementById('map').getBoundingClientRect();
+                  return pts.map((p) => {
+                    const s = map.project(p);
+                    return [s.x + rect.left, s.y + rect.top];
+                  });
+                }""",
+                POINTS,
+            )
+            for x, y in screen_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(200)
+            first_x, first_y = screen_points[0]
+            page.mouse.click(first_x + 2, first_y + 1)
+            page.wait_for_timeout(300)
+            closed = page.evaluate("window.__shellState ? window.__shellState().closed : false")
+
+            page.locator("#btn-mark-front").click()
+            page.wait_for_timeout(150)
+            south_mid_x = (screen_points[0][0] + screen_points[1][0]) / 2
+            south_mid_y = (screen_points[0][1] + screen_points[1][1]) / 2
+            page.mouse.click(south_mid_x, south_mid_y)
+            page.wait_for_function(
+                "parseInt(document.getElementById('front-count').textContent, 10) >= 1",
+                timeout=5000,
+            )
+            page.wait_for_function(
+                "document.getElementById('envelope-area').textContent.includes('m2')",
+                timeout=5000,
+            )
+            state_after_marking_text = page.evaluate(
+                "document.getElementById('state-message').textContent"
+            )
+            try:
+                page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=15000)
+            except PlaywrightTimeoutError:
+                pass
+            page.wait_for_timeout(1500)
+
+            def set_slider(element_id, value):
+                page.evaluate(
+                    """([id, value]) => {
+                      const elx = document.getElementById(id);
+                      elx.value = String(value);
+                      elx.dispatchEvent(new Event('input', { bubbles: true }));
+                      elx.dispatchEvent(new Event('change', { bubbles: true }));
+                    }""",
+                    [element_id, value],
+                )
+                page.wait_for_timeout(250)
+
+            def set_checked(element_id, checked):
+                page.evaluate(
+                    """([id, checked]) => {
+                      const elx = document.getElementById(id);
+                      elx.checked = checked;
+                      elx.dispatchEvent(new Event('input', { bubbles: true }));
+                      elx.dispatchEvent(new Event('change', { bubbles: true }));
+                    }""",
+                    [element_id, checked],
+                )
+                page.wait_for_timeout(250)
+
+            def read_law_state():
+                return page.evaluate(
+                    """() => {
+                      const rows = window.__checklistRows || [];
+                      const height = rows.find((row) => row.id === 'height');
+                      const items = Array.from(document.querySelectorAll('#checklist-panel li'))
+                        .map((li) => li.textContent);
+                      const heightItem = items.find((text) => text.includes('Height cap')) || '';
+                      return {
+                        bandReadout: document.getElementById('road-band-readout').textContent,
+                        roadReadout: document.getElementById('road-width-readout').textContent,
+                        probeReadout: document.getElementById('probe-height-readout').textContent,
+                        envelopeAreaText: document.getElementById('envelope-area').textContent,
+                        stateMessage: document.getElementById('state-message').textContent,
+                        bindingCutText: document.getElementById('binding-cut').textContent,
+                        heightRowText: height ? `${height.status}: ${height.label}. ${height.detail}` : heightItem,
+                        heightItemText: heightItem,
+                        checklistText: items.join('\\n'),
+                        checklistRows: rows,
+                      };
+                    }"""
+                )
+
+            def reading(label):
+                state = read_law_state()
+                state["label"] = label
+                state["envelopeAreaM2"] = parse_number(state["envelopeAreaText"])
+                return state
+
+            set_checked("layer-front", True)
+            set_checked("layer-openings", True)
+            set_checked("layer-around", True)
+            set_checked("layer-height", True)
+            set_slider("probe-height", 24)
+            set_slider("road-width", 10)
+            binding_road10 = reading("tall-probe-24-road-10")
+            page.screenshot(path=str(BINDING_SCREENSHOT))
+            set_slider("road-width", 20)
+            binding_road20 = reading("tall-probe-24-road-20")
+
+            set_checked("layer-front", True)
+            set_checked("layer-openings", True)
+            set_checked("layer-around", True)
+            set_checked("layer-height", True)
+            set_slider("probe-height", 24)
+            default_probe_areas = {}
+            for road in (6, 10, 20):
+                set_slider("road-width", road)
+                default_probe_areas[str(road)] = reading(f"default-probe24-road-{road}")["envelopeAreaM2"]
+            set_slider("probe-height", 6)
+
+            band_readings = {}
+            envelope_areas = {}
+            for road in (6, 10, 20):
+                set_slider("road-width", road)
+                state = reading(f"road-{road}")
+                band_readings[str(road)] = state
+                envelope_areas[str(road)] = state["envelopeAreaM2"]
+
+            set_slider("road-width", 6)
+            set_slider("probe-height", 24)
+            height_fail_state = reading("road-6-probe-24-height-on-front-on")
+            page.evaluate("document.getElementById('checklist-panel').scrollIntoView({ block: 'start' })")
+            page.wait_for_timeout(400)
+            page.screenshot(path=str(SCREENSHOT))
+
+            set_checked("layer-height", False)
+            height_off_state = reading("road-6-probe-24-height-off-front-on")
+            set_checked("layer-height", True)
+            set_slider("probe-height", 24)
+            height_restored_state = reading("road-6-probe-24-height-restored")
+
+            set_slider("road-width", 6)
+            set_slider("probe-height", 6)
+            set_checked("layer-front", True)
+            front_on_state = reading("road-6-probe-6-height-on-front-on")
+            set_checked("layer-front", False)
+            front_off_state = reading("road-6-probe-6-height-on-front-off")
+            set_checked("layer-front", True)
+            set_slider("probe-height", 24)
+            set_slider("road-width", 6)
+
+            panel = page.evaluate(
+                """() => ({
+                  vertices: document.getElementById('vertex-count').textContent,
+                  frontEdges: document.getElementById('front-count').textContent,
+                  rearEdges: document.getElementById('rear-count').textContent,
+                  plotArea: document.getElementById('plot-area').textContent,
+                  perimeter: document.getElementById('perimeter').textContent,
+                  envelopeArea: document.getElementById('envelope-area').textContent,
+                  stateMessage: document.getElementById('state-message').textContent,
+                  bindingCutText: document.getElementById('binding-cut').textContent,
+                  message: document.getElementById('message').textContent,
+                  styleErrorVisible: getComputedStyle(document.getElementById('style-error')).display !== 'none',
+                  styleErrorText: document.getElementById('style-error').textContent
+                })"""
+            )
+            timing_rows_dom = page.evaluate(
+                """() => Array.from(document.querySelectorAll('#timing-table tbody tr')).map((tr) =>
+                  Array.from(tr.children).map((td) => td.textContent))"""
+            )
+            timing_deltas = []
+            for row in timing_rows_dom:
+                if len(row) >= 4:
+                    value = parse_number(row[3])
+                    timing_deltas.append(value)
+            timing_rows = page.evaluate("window.__timingRows")
+            style_loaded = page.evaluate("window.__styleLoaded || window.__styleName || null")
+
+            set_checked("layer-front", True)
+            set_checked("layer-openings", True)
+            set_checked("layer-around", True)
+            set_checked("layer-height", True)
+            set_slider("probe-height", 24)
+            set_slider("road-width", 6)
+            page.wait_for_timeout(400)
+
+            def parse_equation(text):
+                match = re.search(
+                    r"Floor plate ([0-9]+(?:\.[0-9]+)?) m2 x ([0-9]+) floors = ([0-9]+(?:\.[0-9]+)?) m2 total",
+                    text or "",
+                )
+                if not match:
+                    return None
+                return {
+                    "text": text,
+                    "plateM2": float(match.group(1)),
+                    "floors": int(match.group(2)),
+                    "totalM2": float(match.group(3)),
+                }
+
+            page.locator("#design-b-button").click()
+            page.wait_for_timeout(400)
+            design_b_equation_text = page.evaluate(
+                "document.getElementById('design-b-equation').textContent"
+            )
+            design_b_equation = parse_equation(design_b_equation_text)
+
+            page.locator("#design-a-button").click()
+            page.wait_for_timeout(400)
+            design_a_equation_text = page.evaluate(
+                "document.getElementById('design-a-equation').textContent"
+            )
+            design_a_equation = parse_equation(design_a_equation_text)
+
+            checklist_a_text = page.evaluate(
+                "document.getElementById('checklist-a').innerText"
+            )
+            checklist_b_text = page.evaluate(
+                "document.getElementById('checklist-b').innerText"
+            )
+            checklist_b_rows_dom = page.evaluate(
+                """() => Array.from(document.querySelectorAll('#checklist-b li'))
+                  .map((li) => li.dataset.rowId || '')"""
+            )
+            checklist_b_row_ids = page.evaluate(
+                """() => (window.__designChecklists && window.__designChecklists.b
+                  ? window.__designChecklists.b.map((row) => row.id)
+                  : [])"""
+            )
+            if not checklist_b_row_ids:
+                checklist_b_row_ids = [row_id for row_id in checklist_b_rows_dom if row_id]
+            checklist_a_has_fail = bool(re.search(r"(?m)^fail:", checklist_a_text or ""))
+            checklist_a_osr_pass = bool(re.search(r"(?m)^pass: OSR\.", checklist_a_text or ""))
+            checklist_a_bangkok_pass = bool(re.search(r"(?m)^pass: Bangkok open space\.", checklist_a_text or ""))
+
+            page.locator("#view-3d-button").click()
+            page.wait_for_timeout(900)
+            design_pitch_m = page.evaluate(
+                "window.__shellMap ? window.__shellMap.getPitch() : null"
+            )
+            page.evaluate(
+                "document.getElementById('designs-panel').scrollIntoView({ block: 'start' })"
+            )
+            page.wait_for_timeout(400)
+            page.screenshot(path=str(DESIGNS_SCREENSHOT))
+            page.locator("#view-3d-button").click()
+            page.wait_for_timeout(900)
+            design_pitch_flat_m = page.evaluate(
+                "window.__shellMap ? window.__shellMap.getPitch() : null"
+            )
+
+            live_wait_timed_out = False
+            try:
+                page.wait_for_function(
+                    "window.__contextState && window.__contextState.source === 'live' && window.__contextState.buildingCount > 0",
+                    timeout=60000,
+                )
+            except PlaywrightTimeoutError:
+                live_wait_timed_out = True
+            live_context_state = page.evaluate("window.__contextState || null")
+            live_label = page.evaluate(
+                "document.getElementById('surroundings-label').textContent"
+            )
+            live_reading = {
+                "label": live_label,
+                "source": (live_context_state or {}).get("source"),
+                "buildingCount": (live_context_state or {}).get("buildingCount"),
+                "errorReason": (live_context_state or {}).get("errorReason"),
+                "skippedOpenWays": (live_context_state or {}).get("skippedOpenWays"),
+                "cacheSize": (live_context_state or {}).get("cacheSize"),
+                "screenshot": str(SURROUNDINGS_LIVE_SCREENSHOT),
+                "pitchState": "flat",
+                "waitTimedOut": live_wait_timed_out,
+            }
+            page.screenshot(path=str(SURROUNDINGS_LIVE_SCREENSHOT))
+
+            console_errors_before_fallback = list(console_errors)
+            page.reload(wait_until="domcontentloaded", timeout=30000)
+            page.wait_for_function("window.__shellReady === true", timeout=30000)
+            page.wait_for_function(
+                "Array.isArray(window.__timingRows) && window.__timingRows.length === 3",
+                timeout=30000,
+            )
+            try:
+                page.wait_for_function("window.__styleLoaded !== null && window.__styleLoaded !== undefined", timeout=20000)
+            except PlaywrightTimeoutError:
+                pass
+            try:
+                page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=10000)
+            except PlaywrightTimeoutError:
+                pass
+
+            def abort_overpass(route):
+                if "overpass-api.de" in route.request.url:
+                    route.abort()
+                else:
+                    route.continue_()
+
+            page.route(re.compile(r"overpass-api\.de"), abort_overpass)
+            initial_fallback_context = page.evaluate("window.__contextState || null")
+            initial_sample_count = (initial_fallback_context or {}).get("buildingCount")
+            initial_fallback_label = page.evaluate(
+                "document.getElementById('surroundings-label').textContent"
+            )
+            page.evaluate("window.__shellMap.jumpTo({ center: [100.565, 13.758] })")
+            page.wait_for_timeout(500)
+
+            fallback_screen_points = page.evaluate(
+                """(pts) => {
+                  const map = window.__shellMap;
+                  const rect = document.getElementById('map').getBoundingClientRect();
+                  return pts.map((p) => {
+                    const s = map.project(p);
+                    return [s.x + rect.left, s.y + rect.top];
+                  });
+                }""",
+                POINTS_FALLBACK,
+            )
+            for x, y in fallback_screen_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(200)
+            fallback_first_x, fallback_first_y = fallback_screen_points[0]
+            page.mouse.click(fallback_first_x + 2, fallback_first_y + 1)
+            page.wait_for_timeout(300)
+            closed_fallback = page.evaluate("window.__shellState ? window.__shellState().closed : false")
+
+            page.locator("#btn-mark-front").click()
+            page.wait_for_timeout(150)
+            fallback_south_mid_x = (fallback_screen_points[0][0] + fallback_screen_points[1][0]) / 2
+            fallback_south_mid_y = (fallback_screen_points[0][1] + fallback_screen_points[1][1]) / 2
+            page.mouse.click(fallback_south_mid_x, fallback_south_mid_y)
+            page.wait_for_function(
+                "parseInt(document.getElementById('front-count').textContent, 10) >= 1",
+                timeout=5000,
+            )
+            page.wait_for_function(
+                "document.getElementById('envelope-area').textContent.includes('m2')",
+                timeout=5000,
+            )
+            fallback_state_message = page.evaluate(
+                "document.getElementById('state-message').textContent"
+            )
+
+            fallback_wait_timed_out = False
+            try:
+                page.wait_for_function(
+                    "window.__contextState && window.__contextState.source === 'sample' && window.__contextState.errorReason",
+                    timeout=30000,
+                )
+            except PlaywrightTimeoutError:
+                fallback_wait_timed_out = True
+            fallback_context_state = page.evaluate("window.__contextState || null")
+            fallback_label = page.evaluate(
+                "document.getElementById('surroundings-label').textContent"
+            )
+            fallback_canvas_visible = page.locator("#map canvas").first.is_visible()
+            fallback_reading = {
+                "label": fallback_label,
+                "source": (fallback_context_state or {}).get("source"),
+                "buildingCount": (fallback_context_state or {}).get("buildingCount"),
+                "errorReason": (fallback_context_state or {}).get("errorReason"),
+                "skippedOpenWays": (fallback_context_state or {}).get("skippedOpenWays"),
+                "cacheSize": (fallback_context_state or {}).get("cacheSize"),
+                "initialSampleCount": initial_sample_count,
+                "initialLabel": initial_fallback_label,
+                "stateMessage": fallback_state_message,
+                "closed": closed_fallback,
+                "canvasVisible": fallback_canvas_visible,
+                "screenshot": str(SURROUNDINGS_FALLBACK_SCREENSHOT),
+                "waitTimedOut": fallback_wait_timed_out,
+            }
+            page.screenshot(path=str(SURROUNDINGS_FALLBACK_SCREENSHOT))
+
+            browser.close()
+
+            toggle_readings = {
+                "heightOnAtRoad6Probe24": height_fail_state,
+                "heightOffAtRoad6Probe24": height_off_state,
+                "heightRestoredAtRoad6Probe24": height_restored_state,
+                "frontToggleProbeHeightM": 6,
+                "frontOnAtRoad6Probe6": front_on_state,
+                "frontOffAtRoad6Probe6": front_off_state,
+                "note": "Front toggle is read at probe height 6 so the clause 49 mask does not dominate the 3.000 m front setback at road width 6.",
+            }
+            summary = {
+                "bandReadings": band_readings,
+                "bandReadingsProbeHeightM": 6,
+                "envelopeAreasPerRoadM2": envelope_areas,
+                "defaultProbe24EnvelopeAreasPerRoadM2": default_probe_areas,
+                "heightFailReading": height_fail_state,
+                "heightRowText": height_fail_state["heightRowText"],
+                "toggleReadings": toggle_readings,
+                "timingRows": timing_rows,
+                "timingRowsDom": timing_rows_dom,
+                "timingDeltasM2": timing_deltas,
+                "panel": panel,
+                "closedBeforeMarking": closed,
+                "styleLoaded": style_loaded,
+                "consoleErrors": console_errors,
+                "consoleErrorsBeforeFallback": console_errors_before_fallback,
+                "screenshot": str(SCREENSHOT),
+                "noPlotReading": no_plot_reading,
+                "bindingReadings": {
+                    "road10Probe24": {
+                        key: binding_road10[key]
+                        for key in ("label", "envelopeAreaText", "envelopeAreaM2", "bindingCutText", "stateMessage")
+                    },
+                    "road20Probe24": {
+                        key: binding_road20[key]
+                        for key in ("label", "envelopeAreaText", "envelopeAreaM2", "bindingCutText", "stateMessage")
+                    },
+                },
+                "stateAfterMarking": state_after_marking_text,
+                "noPlotScreenshot": str(NO_PLOT_SCREENSHOT),
+                "bindingScreenshot": str(BINDING_SCREENSHOT),
+                "designAEquation": design_a_equation_text,
+                "designBEquation": design_b_equation_text,
+                "designAParsed": design_a_equation,
+                "designBParsed": design_b_equation,
+                "checklistAText": checklist_a_text,
+                "checklistBText": checklist_b_text,
+                "checklistAHasFail": checklist_a_has_fail,
+                "checklistAOsrPass": checklist_a_osr_pass,
+                "checklistABangkokPass": checklist_a_bangkok_pass,
+                "checklistBRowIdsPresent": checklist_b_row_ids,
+                "designsScreenshot": str(DESIGNS_SCREENSHOT),
+                "screenshotDesigns": str(DESIGNS_SCREENSHOT),
+                "designPitchDeg": design_pitch_m,
+                "designPitchFlatDeg": design_pitch_flat_m,
+                "liveReading": live_reading,
+                "fallbackReading": fallback_reading,
+                "surroundingsLiveScreenshot": str(SURROUNDINGS_LIVE_SCREENSHOT),
+                "surroundingsFallbackScreenshot": str(SURROUNDINGS_FALLBACK_SCREENSHOT),
+            }
+            print(json.dumps(summary))
+
+            assert "Draw a plot first, then mark its road-facing frontage." in no_plot_reading["stateMessage"], f"no-plot state message {no_plot_reading}"
+            assert "No envelope yet" in no_plot_reading["envelopeAreaText"] or "-" in no_plot_reading["envelopeAreaText"], f"no-plot envelope readout {no_plot_reading}"
+            assert "Draw a plot first, then mark its road-facing frontage." not in state_after_marking_text, f"state after marking {state_after_marking_text}"
+            assert "Frontage marked:" in state_after_marking_text and "edge(s)" in state_after_marking_text, f"state after marking {state_after_marking_text}"
+            assert binding_road10["envelopeAreaM2"] is not None and abs(binding_road10["envelopeAreaM2"] - 6194.2) <= 0.05, f"tall probe road 10 envelope {binding_road10}"
+            assert binding_road20["envelopeAreaM2"] is not None and abs(binding_road20["envelopeAreaM2"] - 6194.2) <= 0.05, f"tall probe road 20 envelope {binding_road20}"
+            assert abs(binding_road10["envelopeAreaM2"] - binding_road20["envelopeAreaM2"]) <= 0.05, f"tall probe areas differ {binding_road10['envelopeAreaM2']} vs {binding_road20['envelopeAreaM2']}"
+            assert "Frontage governing cut: Height" in binding_road10["bindingCutText"], f"road 10 tall probe binding {binding_road10['bindingCutText']}"
+            assert "Frontage governing cut: Front" in binding_road20["bindingCutText"], f"road 20 tall probe binding {binding_road20['bindingCutText']}"
+            assert "3.000" in band_readings["6"]["bandReadout"], f"road 6 band readout {band_readings['6']['bandReadout']}"
+            assert "1.000" in band_readings["10"]["bandReadout"], f"road 10 band readout {band_readings['10']['bandReadout']}"
+            assert "2.000" in band_readings["20"]["bandReadout"], f"road 20 band readout {band_readings['20']['bandReadout']}"
+            area_values = [envelope_areas["6"], envelope_areas["10"], envelope_areas["20"]]
+            assert all(value is not None for value in area_values), f"envelope areas {envelope_areas}"
+            assert len(set(area_values)) == 3, f"envelope area did not change across road 6, 10, 20: {envelope_areas}"
+            assert front_off_state["envelopeAreaM2"] > front_on_state["envelopeAreaM2"], (
+                f"front off {front_off_state['envelopeAreaM2']} did not increase against front on "
+                f"{front_on_state['envelopeAreaM2']} at road 6 probe 6"
+            )
+            height_changed = (
+                height_off_state["envelopeAreaM2"] != height_fail_state["envelopeAreaM2"]
+                or height_off_state["heightRowText"] != height_fail_state["heightRowText"]
+            )
+            assert height_changed, "toggling layer-height off changed neither envelope area nor height row"
+            assert "fail" in height_fail_state["heightRowText"], f"height row at road 6 probe 24: {height_fail_state['heightRowText']}"
+            front_count = int(panel["frontEdges"])
+            plot_area_value = parse_number(panel["plotArea"]) or 0.0
+            assert front_count >= 1, f"front edge count {front_count} < 1; panel={panel}"
+            assert closed, "plot did not close when clicking near the first point"
+            assert plot_area_value > 0, f"plot area not non-zero: {panel['plotArea']}"
+            assert len(timing_rows_dom) >= 3, f"timing rows missing: {timing_rows_dom}"
+            for row in timing_rows_dom:
+                assert len(row) >= 7, f"timing row incomplete: {row}"
+                float(row[3])
+            assert all(value == 0.0 for value in timing_deltas), f"timing deltas not zero: {timing_deltas}"
+            assert not console_errors_before_fallback, f"console errors found before fallback phase: {console_errors_before_fallback}"
+            assert design_b_equation is not None, f"design B equation did not parse: {design_b_equation_text}"
+            assert design_a_equation is not None, f"design A equation did not parse: {design_a_equation_text}"
+            assert abs(design_b_equation["plateM2"] * design_b_equation["floors"] - design_b_equation["totalM2"]) <= 0.05, (
+                f"design B equation product mismatch: {design_b_equation_text}"
+            )
+            assert abs(design_a_equation["plateM2"] * design_a_equation["floors"] - design_a_equation["totalM2"]) <= 0.05, (
+                f"design A equation product mismatch: {design_a_equation_text}"
+            )
+            assert checklist_a_osr_pass, f"checklist A OSR at road 6 is not pass after plate resize: {checklist_a_text}"
+            assert checklist_a_bangkok_pass, f"checklist A Bangkok open space at road 6 is not pass after plate resize: {checklist_a_text}"
+            assert design_a_equation["plateM2"] < 5723.75, f"design A plate did not resize below envelope plate 5723.750 at road 6: {design_a_equation_text}"
+            assert {"far", "osr", "height", "large-condo-gate"}.issubset(set(checklist_b_row_ids)), (
+                f"checklist B row ids missing: {checklist_b_row_ids}"
+            )
+            checklist_b_lower = (checklist_b_text or "").lower()
+            assert "far" in checklist_b_lower, f"checklist B far label missing: {checklist_b_text}"
+            assert "osr" in checklist_b_lower, f"checklist B osr label missing: {checklist_b_text}"
+            assert "height" in checklist_b_lower, f"checklist B height label missing: {checklist_b_text}"
+            assert "gate" in checklist_b_lower, f"checklist B gate label missing: {checklist_b_text}"
+            assert design_pitch_m is not None and design_pitch_m >= 55, f"design pitch after View 3D: {design_pitch_m}"
+            assert design_pitch_flat_m is not None and design_pitch_flat_m <= 1, f"design pitch after returning flat: {design_pitch_flat_m}"
+            assert not live_wait_timed_out, f"live surroundings wait timed out: {live_reading}"
+            assert (live_context_state or {}).get("source") == "live" and (live_context_state or {}).get("buildingCount", 0) > 0, f"live surroundings state {live_reading}"
+            assert "Live OpenStreetMap" in live_label, f"live surroundings label {live_label}"
+            assert not fallback_wait_timed_out, f"fallback surroundings wait timed out: {fallback_reading}"
+            assert (fallback_context_state or {}).get("source") == "sample", f"fallback surroundings state {fallback_reading}"
+            assert "Sample fallback" in fallback_label, f"fallback surroundings label {fallback_label}"
+            no_plot_count = (no_plot_reading.get("contextState") or {}).get("buildingCount")
+            assert no_plot_count is not None and no_plot_count > 0, f"no-plot sample count {no_plot_count}"
+            assert f"Sample fallback ({no_plot_count} buildings" in no_plot_reading["surroundingsLabel"], f"no-plot sample label {no_plot_reading['surroundingsLabel']}"
+            assert initial_sample_count is not None and initial_sample_count > 0, f"initial sample count {initial_sample_count}"
+            assert f"Sample fallback ({initial_sample_count} buildings" in initial_fallback_label, f"initial sample label {initial_fallback_label}"
+            assert f"Sample fallback ({initial_sample_count} buildings, live fetch failed:" in fallback_label, f"fallback sample label with count {fallback_label}"
+            assert (fallback_context_state or {}).get("buildingCount") == initial_sample_count, f"fallback building count {(fallback_context_state or {}).get('buildingCount')} != sample count {initial_sample_count}"
+            assert fallback_canvas_visible, "fallback map canvas is not visible"
+            assert closed_fallback, "fallback triangle plot did not close"
+            assert "Frontage marked:" in fallback_state_message and "edge(s)" in fallback_state_message, f"fallback panel state message {fallback_state_message}"
+            fallback_console_errors = console_errors[len(console_errors_before_fallback):]
+            assert all("ERR_FAILED" in text for text in fallback_console_errors), f"unexpected console errors in fallback phase: {fallback_console_errors}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()
