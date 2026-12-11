@@ -115,7 +115,7 @@ test("scheduler flushNow runs a lone preview immediately and cancelPending drops
   assert.deepEqual(ran, ["preview"]);
 });
 
-test("scheduler preview after settled does not cancel the settled task", () => {
+test("scheduler preview after settled cancels the settled task", () => {
   const fakes = makeFakes();
   const scheduler = makeScheduler(fakes);
   const ran = [];
@@ -124,5 +124,5 @@ test("scheduler preview after settled does not cancel the settled task", () => {
   fakes.runFrame();
   assert.deepEqual(ran, ["preview"]);
   fakes.advance(150);
-  assert.deepEqual(ran, ["preview", "settled"]);
+  assert.deepEqual(ran, ["preview"]);
 });

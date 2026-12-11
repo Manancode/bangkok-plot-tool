@@ -22,10 +22,13 @@ function signedArea(ring) {
   return sum / 2;
 }
 
-function ensureCcw(ring) {
+function ccwRingAndClasses(ring, classes) {
   const pts = ring.map(([x, y]) => [Number(x), Number(y)]);
-  if (signedArea(pts) < 0) pts.reverse();
-  return pts;
+  if (signedArea(pts) >= 0) return { pts, classes: [...classes] };
+  pts.reverse();
+  const n = classes.length;
+  const effective = classes.map((_, i) => (i < n - 1 ? classes[n - 2 - i] : classes[n - 1]));
+  return { pts, classes: effective };
 }
 
 function cross(o, a, b) {
@@ -90,7 +93,9 @@ export function createClipperInset(mod) {
     for (const ring of rings) {
       const flat = [];
       for (const [x, y] of ring) flat.push(Math.round(x * CLIPPER_SCALE), Math.round(y * CLIPPER_SCALE));
-      paths.push_back(MakePath64(flat));
+      const path = MakePath64(flat);
+      paths.push_back(path);
+      path.delete?.();
     }
     return paths;
   }
@@ -103,10 +108,17 @@ export function createClipperInset(mod) {
       for (let j = 0; j < path.size(); j++) {
         const pt = path.get(j);
         ring.push([Number(pt.x) / CLIPPER_SCALE, Number(pt.y) / CLIPPER_SCALE]);
+        pt.delete?.();
       }
+      path.delete?.();
       if (ring.length >= 3) out.push(ring);
     }
     return out;
+  }
+
+  function deletePathsContents(paths) {
+    for (let i = 0; i < paths.size(); i++) paths.get(i).delete?.();
+    paths.delete?.();
   }
 
   function subtractCapsule(current, a, b, distanceM) {
@@ -120,7 +132,11 @@ export function createClipperInset(mod) {
       2,
       CLIPPER_ARC_TOLERANCE_UNITS,
     );
-    return Difference64(current, capsule, FillRule.NonZero);
+    const result = Difference64(current, capsule, FillRule.NonZero);
+    deletePathsContents(segment);
+    deletePathsContents(capsule);
+    deletePathsContents(current);
+    return result;
   }
 
   return function inset(ring, spec, edgeClasses, options = {}) {
@@ -139,7 +155,9 @@ export function createClipperInset(mod) {
     if (ring.length > MAX_RING_VERTICES) {
       throw new RangeError(`clipper work guard: ring vertex count ${ring.length} exceeds ${MAX_RING_VERTICES}`);
     }
-    const pts = ensureCcw(ring);
+    const oriented = ccwRingAndClasses(ring, edgeClasses);
+    const pts = oriented.pts;
+    const orientedClasses = oriented.classes;
     for (const [x, y] of pts) {
       if (!Number.isFinite(x) || !Number.isFinite(y)) throw new RangeError("ring coordinates must be finite");
       if (Math.abs(x * CLIPPER_SCALE) > MAX_SCALED_COORD || Math.abs(y * CLIPPER_SCALE) > MAX_SCALED_COORD) {
@@ -172,16 +190,18 @@ export function createClipperInset(mod) {
     const distanceFor = (cls) => cls === "front" ? spec.frontM : cls === "rear" ? spec.rearM : spec.sideM;
     let current = toPaths([pts]);
     if (pts.length < 3) {
+      deletePathsContents(current);
       return { polygons: [], areaM2: 0, valid: true, empty: true, components: 0, cellCount: 0, stepM: options.stepM ?? 0, kernel: "clipper-wasm" };
     }
     for (let i = 0; i < pts.length; i++) {
-      current = subtractCapsule(current, pts[i], pts[(i + 1) % pts.length], distanceFor(edgeClasses[i]));
+      current = subtractCapsule(current, pts[i], pts[(i + 1) % pts.length], distanceFor(orientedClasses[i]));
     }
     for (const [a, b] of heightSegs) {
       current = subtractCapsule(current, a, b, heightDistanceM);
     }
 
     const rings = readPaths(current);
+    deletePathsContents(current);
     const exteriors = [];
     const holes = [];
     for (const ringPath of rings) {

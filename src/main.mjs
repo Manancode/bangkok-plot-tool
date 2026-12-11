@@ -827,12 +827,13 @@ function syncRingFromDrawFeature(feature, completed) {
   edgeClasses = pts.map(() => "side");
   closed = completed ? pts.length >= 3 : false;
   if (feature?.id) drawFeatureId = feature.id;
+  syncCentreVisibility();
   return pts;
 }
 
 function updateRotateGate() {
   if (!map || !map.dragRotate) return;
-  const enabled = toolMode === "move" || view3dOn || (typeof map.getPitch === "function" && map.getPitch() > 0);
+  const enabled = toolMode === "move" || view3dOn;
   if (enabled) map.dragRotate.enable();
   else map.dragRotate.disable();
 }
@@ -951,7 +952,16 @@ function undoLast() {
   }
   updateCheapReadouts();
   scheduleSettledRefresh();
+  syncCentreVisibility();
   if (wasClosed && closed && ring.length >= 3) void requestSurroundingsForPlot();
+}
+
+function syncCentreVisibility() {
+  const showCentre = toolMode === "draw" && !closed;
+  const centreButton = el("centre-point");
+  if (centreButton) centreButton.hidden = !showCentre;
+  const centreCrosshair = el("centre-crosshair");
+  if (centreCrosshair) centreCrosshair.hidden = !showCentre;
 }
 
 function setTool(nextTool) {
@@ -970,10 +980,7 @@ function setTool(nextTool) {
   }
   const hint = el("map-hint");
   if (hint) hint.hidden = toolMode !== "move";
-  const centreButton = el("centre-point");
-  if (centreButton) centreButton.hidden = toolMode !== "draw";
-  const centreCrosshair = el("centre-crosshair");
-  if (centreCrosshair) centreCrosshair.hidden = toolMode !== "draw";
+  syncCentreVisibility();
   if (map) {
     if (toolMode === "move") map.doubleClickZoom.enable();
     else map.doubleClickZoom.disable();
@@ -1293,6 +1300,7 @@ function setupDrawControl() {
       edgeClasses = [];
       closed = false;
       drawFeatureId = null;
+      syncCentreVisibility();
       updateCheapReadouts();
       scheduleSettledRefresh();
     });
@@ -1355,20 +1363,20 @@ if (!window.maplibregl) {
     if (toolMode !== "draw" || closed) return;
     tryClose();
   });
-  map.on("mousedown", (event) => {
+  const mapContainer = map.getContainer();
+  mapContainer.addEventListener("pointerdown", (event) => {
+    suppressNextClick = false;
     if (!closed || (toolMode !== "draw" && toolMode !== "move") || ring.length === 0) return;
-    const verticesPx = ring.map((point) => screenPoint(point));
-    const nearest = nearestVertexIndex(event.point, verticesPx, 36);
+    const rect = mapContainer.getBoundingClientRect();
+    const point = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+    const verticesPx = ring.map((vertex) => screenPoint(vertex));
+    const nearest = nearestVertexIndex(point, verticesPx, 36);
     if (nearest >= 0) {
       draggingVertex = nearest;
       map.dragPan.disable();
-      const pointerId = event.originalEvent?.pointerId;
-      if (pointerId !== undefined) {
-        try { map.getContainer().setPointerCapture(pointerId); } catch { }
-      }
+      try { mapContainer.setPointerCapture(event.pointerId); } catch { }
     }
   });
-  const mapContainer = map.getContainer();
   mapContainer.addEventListener("pointermove", (event) => {
     if (draggingVertex < 0) return;
     const rect = mapContainer.getBoundingClientRect();
@@ -1377,10 +1385,18 @@ if (!window.maplibregl) {
     updateCheapReadouts();
     schedulePreviewRefresh();
   });
-  function endVertexDrag() {
+  function endVertexDrag(event) {
     if (draggingVertex < 0) return;
     draggingVertex = -1;
-    suppressNextClick = true;
+    if (event && typeof event.clientX === "number") {
+      const rect = mapContainer.getBoundingClientRect();
+      if (
+        event.clientX >= rect.left && event.clientX <= rect.right
+        && event.clientY >= rect.top && event.clientY <= rect.bottom
+      ) {
+        suppressNextClick = true;
+      }
+    }
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else map.dragPan.enable();
     updateCheapReadouts();

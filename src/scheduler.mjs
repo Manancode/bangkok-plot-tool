@@ -39,6 +39,8 @@ export function createScheduler(options = {}) {
   }
 
   function schedulePreview(task) {
+    settledTask = null;
+    if (settledTimerId !== null) { clearTimeoutImpl(settledTimerId); settledTimerId = null; }
     previewTask = task;
     previewSeq = ++sequence;
     if (previewFrameId !== null) return;

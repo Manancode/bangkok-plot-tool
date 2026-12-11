@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { inset as jsInset } from "../src/envelope.mjs";
 import { createEnvelopeKernel } from "../src/envelopeDispatch.mjs";
+import { createClipperInset } from "../src/clipper-envelope.mjs";
 import { ringAreaM2, toLocal, toLngLat } from "../src/geo.mjs";
 
 const kernel = createEnvelopeKernel();
@@ -31,6 +32,7 @@ test("explicit class parity shape 1 clipper area 461.901 valid 1 component", () 
   assert.ok(result.cellCount > 0, `cellCount ${result.cellCount}`);
 });
 
+// Accepted delta: user target 738.972, measured Clipper area 738.984 (delta +0.012 m2). See decisions.tsv clipper row.
 test("explicit class parity shape 2 clipper area 738.984 valid 1 component", () => {
   const result = inset(SHAPE2, MAIN, SHAPE2_CLASSES, {});
   closeTo(result.areaM2, 738.984, TOL, "shape2 area");
@@ -118,4 +120,83 @@ test("grid guard on 5000 by 5000 metre square increases step and caps cells", ()
   assert.ok(result.stepM > 0.5, `effective stepM ${result.stepM} exceeds 0.5`);
   assert.ok(result.cellCount <= 400000, `cellCount ${result.cellCount} at or under 400000`);
   console.log(`grid guard stepM=${result.stepM} cellCount=${result.cellCount} areaM2=${result.areaM2}`);
+});
+
+test("S1 clockwise reversed and rotated shape 1 keep clipper area 461.901", () => {
+  const reversed = [...SHAPE1].reverse();
+  const n = SHAPE1_CLASSES.length;
+  const reversedClasses = reversed.map((_, i) => (i < n - 1 ? SHAPE1_CLASSES[n - 2 - i] : SHAPE1_CLASSES[n - 1]));
+  closeTo(inset(reversed, MAIN, reversedClasses, {}).areaM2, 461.901, TOL, "clockwise shape1 area");
+  const k = 3;
+  const rotated = [...SHAPE1.slice(k), ...SHAPE1.slice(0, k)];
+  const rotatedClasses = [...SHAPE1_CLASSES.slice(k), ...SHAPE1_CLASSES.slice(0, k)];
+  closeTo(inset(rotated, MAIN, rotatedClasses, {}).areaM2, 461.901, TOL, "rotated shape1 area");
+});
+
+function fakeClipperModule({ throwOnInflate = false } = {}) {
+  const created = [];
+  class FakePath {
+    constructor(flat) {
+      this.flat = flat;
+      this.deleted = false;
+      created.push(this);
+    }
+    size() { return this.flat.length / 2; }
+    get(j) {
+      const pt = {
+        x: this.flat[j * 2],
+        y: this.flat[j * 2 + 1],
+        deleted: false,
+        delete() { this.deleted = true; },
+      };
+      created.push(pt);
+      return pt;
+    }
+    delete() { this.deleted = true; }
+  }
+  class FakePaths {
+    constructor(paths = []) {
+      this.paths = [...paths];
+      this.deleted = false;
+      created.push(this);
+    }
+    push_back(path) { this.paths.push(path); }
+    size() { return this.paths.length; }
+    get(i) { return this.paths[i]; }
+    delete() { this.deleted = true; }
+  }
+  const copyPaths = (paths) => new FakePaths(paths.paths.map((p) => new FakePath(p.flat)));
+  const mod = {
+    JoinType: { Round: 1 },
+    EndType: { Round: 1 },
+    FillRule: { NonZero: 1 },
+    MakePath64: (flat) => new FakePath(flat),
+    Paths64: FakePaths,
+    InflatePaths64: (paths) => {
+      if (throwOnInflate) throw new Error("injected inset failure");
+      return copyPaths(paths);
+    },
+    Difference64: (current) => copyPaths(current),
+  };
+  return { mod, created };
+}
+
+test("S2 clipper inset deletes every created wasm object", () => {
+  const { mod, created } = fakeClipperModule();
+  const fakeInset = createClipperInset(mod);
+  const result = fakeInset([[0, 0], [10, 0], [10, 10], [0, 10]], { frontM: 1, sideM: 1, rearM: 1 }, ["front", "side", "rear", "side"], {});
+  assert.equal(result.empty, false);
+  assert.ok(created.length > 0, "created objects tracked");
+  assert.ok(created.every((obj) => obj.deleted), `undeleted objects remain: ${created.filter((obj) => !obj.deleted).length} of ${created.length}`);
+});
+
+test("S12 runtime clipper throw falls back to JS kernel sticky", async () => {
+  const { mod } = fakeClipperModule({ throwOnInflate: true });
+  const fallback = createEnvelopeKernel({ loadClipperModule: async () => mod });
+  await fallback.init();
+  assert.equal(fallback.isFallback(), false);
+  const result = fallback.inset(SHAPE1, MAIN, SHAPE1_CLASSES, { stepM: 0.5 });
+  assert.equal(fallback.isFallback(), true);
+  assert.equal(result.kernel, "js-distance");
+  closeTo(result.areaM2, 462.0, TOL, "runtime throw fallback area");
 });

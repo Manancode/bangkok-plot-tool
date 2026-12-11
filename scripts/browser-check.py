@@ -860,11 +860,7 @@ def main():
             page.wait_for_timeout(450)
             closed_fallback = page.evaluate("window.__shellState ? window.__shellState().closed : false")
             fallback_close_path = "draw-first-vertex-click"
-            if not closed_fallback:
-                page.locator("#toolbar-close").click()
-                page.wait_for_timeout(450)
-                closed_fallback = page.evaluate("window.__shellState ? window.__shellState().closed : false")
-                fallback_close_path = "toolbar-close-after-first-vertex-miss"
+            assert closed_fallback, f"fallback plot did not close on first-vertex click: shellState={page.evaluate('window.__shellState ? window.__shellState() : null')}"
 
             page.locator("#tool-frontage").click()
             page.wait_for_timeout(150)
@@ -1071,7 +1067,8 @@ def main():
             assert centre_point_reading["latDeltaDeg"] is not None and centre_point_reading["latDeltaDeg"] <= 0.001, f"centre added lat delta: {centre_point_reading}"
             assert centre_point_reading["ringAfterUndoCount"] == 0, f"centre pass undo did not clear ring: {centre_point_reading}"
             assert draw_clip_reading["toolMode"] == "draw", f"draw-clip screenshot tool not draw: {draw_clip_reading}"
-            assert draw_clip_reading["crosshairHidden"] is False, f"draw-clip crosshair hidden: {draw_clip_reading}"
+            assert draw_clip_reading["crosshairHidden"] is True, f"draw-clip crosshair should hide when plot closed: {draw_clip_reading}"
+            assert draw_clip_reading["centreHidden"] is True, f"draw-clip centre button should hide when plot closed: {draw_clip_reading}"
             assert "(clipper wasm)" in draw_clip_reading["envelopeAreaText"], f"draw-clip readout not clipper wasm: {draw_clip_reading}"
             assert "(clipper wasm)" in envelope_after_close_text, f"envelope readout after close not clipper wasm: {envelope_after_close_text}"
             assert "Tap an edge to mark it" in miss_tap_reading["stateMessage"], f"miss tap hint missing: {miss_tap_reading}"
