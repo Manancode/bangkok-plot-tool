@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inset } from "../src/envelope.mjs";
+import { inset as jsInset } from "../src/envelope.mjs";
+import { createEnvelopeKernel } from "../src/envelopeDispatch.mjs";
 import { ringAreaM2, toLocal, toLngLat } from "../src/geo.mjs";
+
+const kernel = createEnvelopeKernel();
+await kernel.init();
+const inset = (ring, spec, classes, options) => kernel.inset(ring, spec, classes, options);
 
 const SHAPE1 = [[0, 0], [40, 0], [40, 30], [24, 30], [24, 14], [14, 14], [14, 30], [0, 30]];
 const SHAPE1_CLASSES = ["front", "side", "rear", "side", "side", "side", "rear", "side"];
@@ -16,35 +21,61 @@ function closeTo(actual, expected, tolerance, message) {
   assert.ok(Math.abs(actual - expected) <= tolerance, `${message}: got ${actual}, expected ${expected} within ${tolerance}`);
 }
 
-test("explicit class parity shape 1 area 462.000 valid 1 component", () => {
-  const result = inset(SHAPE1, MAIN, SHAPE1_CLASSES, { stepM: 0.5 });
-  closeTo(result.areaM2, 462.0, TOL, "shape1 area");
+test("explicit class parity shape 1 clipper area 461.901 valid 1 component", () => {
+  const result = inset(SHAPE1, MAIN, SHAPE1_CLASSES, {});
+  closeTo(result.areaM2, 461.901, TOL, "shape1 area");
   assert.equal(result.valid, true);
   assert.equal(result.empty, false);
   assert.equal(result.components, 1);
-  assert.equal(result.stepM, 0.5);
-  assert.equal(result.cellCount, 1848);
+  assert.equal(result.kernel, "clipper-wasm");
+  assert.ok(result.cellCount > 0, `cellCount ${result.cellCount}`);
 });
 
-test("explicit class parity shape 2 area 738.500 valid 1 component", () => {
-  const result = inset(SHAPE2, MAIN, SHAPE2_CLASSES, { stepM: 0.5 });
-  closeTo(result.areaM2, 738.5, TOL, "shape2 area");
+test("explicit class parity shape 2 clipper area 738.984 valid 1 component", () => {
+  const result = inset(SHAPE2, MAIN, SHAPE2_CLASSES, {});
+  closeTo(result.areaM2, 738.984, TOL, "shape2 area");
   assert.equal(result.valid, true);
   assert.equal(result.empty, false);
   assert.equal(result.components, 1);
-  assert.equal(result.stepM, 0.5);
-  assert.equal(result.cellCount, 2954);
+  assert.equal(result.kernel, "clipper-wasm");
 });
 
-test("explicit class parity shape 3 area 302.000 valid 2 components", () => {
-  const result = inset(SHAPE3, MAIN, SHAPE3_CLASSES, { stepM: 0.5 });
-  closeTo(result.areaM2, 302.0, TOL, "shape3 area");
+test("explicit class parity shape 3 clipper area 301.957 valid 2 components", () => {
+  const result = inset(SHAPE3, MAIN, SHAPE3_CLASSES, {});
+  closeTo(result.areaM2, 301.957, TOL, "shape3 area");
   assert.equal(result.valid, true);
   assert.equal(result.empty, false);
   assert.equal(result.components, 2);
   assert.equal(result.polygons.length, 2);
-  assert.equal(result.stepM, 0.5);
-  assert.equal(result.cellCount, 1208);
+  assert.equal(result.kernel, "clipper-wasm");
+});
+
+test("fallback injected failing clipper loader returns JS kernel areas", async () => {
+  const fallback = createEnvelopeKernel({
+    loadClipperModule: async () => { throw new Error("injected load failure"); },
+  });
+  await fallback.init();
+  assert.equal(fallback.isFallback(), true);
+  const cases = [
+    [SHAPE1, SHAPE1_CLASSES, 462.0],
+    [SHAPE2, SHAPE2_CLASSES, 738.5],
+    [SHAPE3, SHAPE3_CLASSES, 302.0],
+  ];
+  for (const [ring, classes, expected] of cases) {
+    const result = fallback.inset(ring, MAIN, classes, { stepM: 0.5 });
+    closeTo(result.areaM2, expected, TOL, `fallback area ${expected}`);
+    assert.equal(result.kernel, "js-distance");
+    assert.equal(result.stepM, 0.5);
+    assert.equal(result.valid, true);
+  }
+});
+
+test("clipper empty result on a 5 by 5 square inset 3", () => {
+  const result = inset([[0, 0], [5, 0], [5, 5], [0, 5]], { frontM: 3, sideM: 3, rearM: 3 }, ["front", "side", "rear", "side"], {});
+  assert.equal(result.empty, true);
+  assert.equal(result.components, 0);
+  assert.equal(result.areaM2, 0);
+  assert.equal(result.kernel, "clipper-wasm");
 });
 
 test("wrong length edgeClasses throws", () => {
@@ -83,7 +114,7 @@ test("lnglat rectangle near Bangkok uses cos latitude scaling and area agrees wi
 
 test("grid guard on 5000 by 5000 metre square increases step and caps cells", () => {
   const ring = [[0, 0], [5000, 0], [5000, 5000], [0, 5000]];
-  const result = inset(ring, MAIN, ["front", "side", "rear", "side"], { stepM: 0.5 });
+  const result = jsInset(ring, MAIN, ["front", "side", "rear", "side"], { stepM: 0.5 });
   assert.ok(result.stepM > 0.5, `effective stepM ${result.stepM} exceeds 0.5`);
   assert.ok(result.cellCount <= 400000, `cellCount ${result.cellCount} at or under 400000`);
   console.log(`grid guard stepM=${result.stepM} cellCount=${result.cellCount} areaM2=${result.areaM2}`);

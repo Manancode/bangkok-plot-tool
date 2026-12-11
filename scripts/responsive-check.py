@@ -18,6 +18,8 @@ CONTROLS_MOBILE_SCREENSHOT = WORKSPACE_DIR / "controls-390.png"
 SCREENSHOT_390_RECLOSED = WORKSPACE_DIR / "toolbar-mobile-closed.png"
 SCREENSHOT_390_OPEN = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
+DRAW_CLIP_390_SCREENSHOT = WORKSPACE_DIR / "draw-clip-390.png"
+DRAW_CLIP_768_SCREENSHOT = WORKSPACE_DIR / "draw-clip-768.png"
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -75,6 +77,11 @@ def measure(page, screenshot, console_errors, viewport):
           hintMobileDisplay: (() => { const s = document.querySelector('.map-hint-mobile'); return s ? getComputedStyle(s).display : null; })(),
           hintMobileText: (() => { const s = document.querySelector('.map-hint-mobile'); return s ? s.textContent : null; })(),
           hintDesktopText: (() => { const s = document.querySelector('.map-hint-desktop'); return s ? s.textContent : null; })(),
+          centrePointHidden: (() => { const b = document.getElementById('centre-point'); return b ? b.hidden : null; })(),
+          centrePointDisplay: (() => { const b = document.getElementById('centre-point'); return b ? getComputedStyle(b).display : null; })(),
+          centreCrosshairHidden: (() => { const c = document.getElementById('centre-crosshair'); return c ? c.hidden : null; })(),
+          centreLabelDisplay: (() => { const s = document.querySelector('#centre-point .toolbar-label'); return s ? getComputedStyle(s).display : null; })(),
+          drawMode: window.__shellState ? window.__shellState().drawMode : null,
         })"""
     )
     page.screenshot(path=str(screenshot))
@@ -94,6 +101,11 @@ def measure(page, screenshot, console_errors, viewport):
         "hintMobileDisplay": toggle["hintMobileDisplay"],
         "hintMobileText": toggle["hintMobileText"],
         "hintDesktopText": toggle["hintDesktopText"],
+        "centrePointHidden": toggle["centrePointHidden"],
+        "centrePointDisplay": toggle["centrePointDisplay"],
+        "centreCrosshairHidden": toggle["centreCrosshairHidden"],
+        "centreLabelDisplay": toggle["centreLabelDisplay"],
+        "drawMode": toggle["drawMode"],
         "screenshot": str(screenshot),
         "consoleErrors": list(console_errors),
     }
@@ -125,6 +137,8 @@ def main():
 
             page, errors = load_page(browser, port, 390, 844)
             initial = measure(page, SCREENSHOT_390_CLOSED, errors, {"width": 390, "height": 844})
+            page.screenshot(path=str(DRAW_CLIP_390_SCREENSHOT))
+            initial["drawClipScreenshot"] = str(DRAW_CLIP_390_SCREENSHOT)
             page.screenshot(path=str(CONTROLS_MOBILE_SCREENSHOT))
             initial["screenshot"] = str(SCREENSHOT_390_CLOSED)
             initial["controlsScreenshot"] = str(CONTROLS_MOBILE_SCREENSHOT)
@@ -137,10 +151,16 @@ def main():
             page.locator("#panel-toggle").click()
             page.wait_for_timeout(300)
             results["390x844-closed-again"] = measure(page, SCREENSHOT_390_RECLOSED, errors, {"width": 390, "height": 844})
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(350)
+            results["390x844-draw"] = measure(page, WORKSPACE_DIR / "responsive-390-draw.png", errors, {"width": 390, "height": 844})
             page.close()
 
             page, errors = load_page(browser, port, 768, 1024)
-            results["768x1024"] = measure(page, SCREENSHOT_768, errors, {"width": 768, "height": 1024})
+            tablet = measure(page, SCREENSHOT_768, errors, {"width": 768, "height": 1024})
+            page.screenshot(path=str(DRAW_CLIP_768_SCREENSHOT))
+            tablet["drawClipScreenshot"] = str(DRAW_CLIP_768_SCREENSHOT)
+            results["768x1024"] = tablet
             page.close()
             browser.close()
     finally:
@@ -203,8 +223,21 @@ def main():
 
     if desktop.get("toolbarLabelDisplay") != "none":
         failures.append(f"1280 toolbar labels not hidden {desktop.get('toolbarLabelDisplay')}")
-    if desktop.get("toolbarButtonCount") != 7:
+    if desktop.get("toolbarButtonCount") != 8:
         failures.append(f"1280 toolbar button count {desktop.get('toolbarButtonCount')}")
+    for key in ("1280x800", "390x844-initial-closed", "390x844-open", "768x1024"):
+        entry = results.get(key, {})
+        if entry.get("centrePointHidden") is not True or entry.get("centreCrosshairHidden") is not True:
+            failures.append(f"{key} centre-point or crosshair not hidden in move tool at load {entry}")
+    draw_entry = results.get("390x844-draw", {})
+    if draw_entry.get("centrePointHidden") is not False or draw_entry.get("centrePointDisplay") == "none":
+        failures.append(f"390 draw centre-point not visible {draw_entry}")
+    if draw_entry.get("centreCrosshairHidden") is not False:
+        failures.append(f"390 draw centre crosshair not visible {draw_entry}")
+    if draw_entry.get("centreLabelDisplay") != "block":
+        failures.append(f"390 draw centre mobile label not shown {draw_entry.get('centreLabelDisplay')}")
+    if draw_entry.get("drawMode") != "draw_polygon":
+        failures.append(f"390 draw mode not draw_polygon {draw_entry}")
     for key in ("390x844-initial-closed", "390x844-open"):
         entry = results.get(key, {})
         if entry.get("toolbarLabelDisplay") != "block":

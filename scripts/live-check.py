@@ -9,7 +9,8 @@ from playwright.sync_api import sync_playwright
 APP_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR = APP_DIR.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-DEFAULT_URL = "https://manancode.github.io/bangkok-zone-y5-envelope-tool/"
+DEFAULT_URL = "https://manancode.github.io/bangkok-plot-tool/"
+EXPECTED_TIMING_M2 = [461.901, 738.984, 301.957]
 SCREENSHOT = WORKSPACE_DIR / "live-site-demo.png"
 
 
@@ -71,6 +72,10 @@ def main():
                 "shape": row.get("shape"),
                 "medianMs": row.get("medianMs"),
                 "label": row.get("label"),
+                "kernel": row.get("kernel"),
+                "areaM2": row.get("jsAreaM2"),
+                "expectedM2": row.get("pythonExpectedM2"),
+                "deltaM2": row.get("deltaM2"),
             }
             for row in timing_rows
         ],
@@ -86,6 +91,9 @@ def main():
     assert http_status == 200, f"live page http status {http_status}"
     assert len(result["timingRows"]) == 3, f"timing rows {result['timingRows']}"
     assert all(row["label"] == "browser timing" for row in result["timingRows"]), result["timingRows"]
+    assert all(row["kernel"] == "clipper-wasm" for row in result["timingRows"]), result["timingRows"]
+    assert [row["expectedM2"] for row in result["timingRows"]] == EXPECTED_TIMING_M2, result["timingRows"]
+    assert all(abs(row["deltaM2"]) <= 0.01 for row in result["timingRows"]), result["timingRows"]
     assert label, "surroundings label is empty"
     assert re.search(r"(Live OpenStreetMap \(\d+ buildings|Sample fallback \(\d+ buildings)", label), label
 

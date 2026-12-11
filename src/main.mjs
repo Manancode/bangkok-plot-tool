@@ -1,7 +1,9 @@
 import { getSampleSurroundings, getSurroundings } from "./context.mjs";
 import { evaluateDesignChecklist, generateDesigns } from "./designs.mjs";
-import { inset } from "./envelope.mjs";
+import { envelopeKernel } from "./envelopeDispatch.mjs";
 import { ringAreaM2, toLngLat, toLocal } from "./geo.mjs";
+import { nearestEdgeIndex, nearestVertexIndex } from "./hit.mjs";
+import { createScheduler } from "./scheduler.mjs";
 import {
   bindingCutLabelData,
   evaluateChecklist,
@@ -19,19 +21,19 @@ const TIMING_SHAPES = [
     name: "Shape 1",
     ring: [[0, 0], [40, 0], [40, 30], [24, 30], [24, 14], [14, 14], [14, 30], [0, 30]],
     edgeClasses: ["front", "side", "rear", "side", "side", "side", "rear", "side"],
-    expectedM2: 462.0,
+    expectedM2: 461.901,
   },
   {
     name: "Shape 2",
     ring: [[0, 0], [36, 0], [52, 14], [36, 28], [0, 28]],
     edgeClasses: ["front", "side", "side", "rear", "side"],
-    expectedM2: 738.5,
+    expectedM2: 738.984,
   },
   {
     name: "Shape 3",
     ring: [[0, 0], [16, 0], [16, 10], [34, 10], [34, 0], [50, 0], [50, 24], [34, 24], [34, 14], [16, 14], [16, 24], [0, 24]],
     edgeClasses: ["front", "side", "side", "side", "front", "side", "rear", "side", "side", "side", "rear", "side"],
-    expectedM2: 302.0,
+    expectedM2: 301.957,
   },
 ];
 
@@ -50,7 +52,7 @@ function runTimingTable() {
     let last = null;
     for (let i = 0; i < 5; i++) {
       const start = performance.now();
-      last = inset(shape.ring, spec, shape.edgeClasses, { stepM: 0.5 });
+      last = envelopeKernel.inset(shape.ring, spec, shape.edgeClasses, {});
       spans.push(performance.now() - start);
     }
     const medianMs = median(spans);
@@ -63,6 +65,7 @@ function runTimingTable() {
       components: last.components,
       medianMs,
       label: "browser timing",
+      kernel: last.kernel ?? envelopeKernel.kernelName(),
     };
     rows.push(row);
     const tr = document.createElement("tr");
@@ -86,6 +89,7 @@ function runTimingTable() {
   return rows;
 }
 
+await envelopeKernel.init();
 runTimingTable();
 
 let ring = [];
@@ -98,6 +102,21 @@ let selectedDesign = "a";
 let lastDesigns = null;
 let lastDesignOrigin = null;
 let view3dOn = false;
+let draw = null;
+let drawFeatureId = null;
+let activeDrawState = null;
+let activeDrawCtx = null;
+
+const scheduler = createScheduler({ settledDelayMs: 150 });
+window.__refreshStats = { previewRuns: 0, settledRuns: 0 };
+
+function schedulePreviewRefresh() {
+  scheduler.schedulePreview(() => doRefresh({ preview: true }));
+}
+
+function scheduleSettledRefresh() {
+  scheduler.scheduleSettled(() => doRefresh({ preview: false }));
+}
 
 const el = (id) => document.getElementById(id);
 const messageEl = el("message");
@@ -340,7 +359,19 @@ function closedRingGeoJsonRing(localRing, origin) {
   return [...converted, converted[0]];
 }
 
-function computeEnvelope(law) {
+function envelopeReadoutText(result, preview) {
+  if (!result || result.empty || !result.polygons?.length) return "envelope empty";
+  const areaText = `${result.areaM2.toFixed(1)} m2`;
+  if (result.kernel === "clipper-wasm") {
+    return preview ? `${areaText} (preview)` : `${areaText} (clipper wasm)`;
+  }
+  return preview
+    ? `${areaText} (step 1.0 m preview, fallback JS kernel)`
+    : `${areaText} (fallback JS kernel)`;
+}
+
+function computeEnvelope(law, options = {}) {
+  const preview = Boolean(options.preview);
   const plotAreaM2 = ring.length >= 3 ? ringAreaM2(ring) : 0;
   if (!closed || ring.length < 3) {
     return { geojson: null, text: "No envelope yet", result: null, origin: null, plotAreaM2, envelopeAreaM2: 0, farSegments: [], envelopeSamplePoints: [] };
@@ -355,10 +386,11 @@ function computeEnvelope(law) {
   let result;
   let sampleResult;
   try {
-    result = inset(localRing, law.spec, classes, heightMask ? { heightMask } : {});
+    const baseOptions = preview ? { stepM: 1.0 } : {};
+    result = envelopeKernel.inset(localRing, law.spec, classes, heightMask ? { ...baseOptions, heightMask } : baseOptions);
     // Checklist samples come from the footprint allowed by front, side, and rear distances
     // before the clause 49 mask. A cap over the already masked footprint would pass by construction.
-    sampleResult = heightMask ? inset(localRing, law.spec, classes) : result;
+    sampleResult = heightMask ? envelopeKernel.inset(localRing, law.spec, classes, baseOptions) : result;
   } catch (error) {
     setMessage(`Envelope preview failed. ${error.message}`);
     return { geojson: null, text: "envelope empty", result: null, origin, plotAreaM2, envelopeAreaM2: 0, farSegments, envelopeSamplePoints: [] };
@@ -380,7 +412,7 @@ function computeEnvelope(law) {
   }));
   return {
     geojson: { type: "FeatureCollection", features },
-    text: `${result.areaM2.toFixed(1)} m2 (step ${result.stepM} m)`,
+    text: envelopeReadoutText(result, preview),
     result,
     origin,
     plotAreaM2,
@@ -390,14 +422,14 @@ function computeEnvelope(law) {
   };
 }
 
-function bindingAreas(law) {
+function bindingAreas(law, options = {}) {
   const withoutFront = buildLaw(law.roadWidthM, law.probeHeightM, { ...law.layers, front: false });
   const withoutSide = buildLaw(law.roadWidthM, law.probeHeightM, { ...law.layers, openings: false, around: false });
   const withoutHeight = buildLaw(law.roadWidthM, law.probeHeightM, { ...law.layers, height: false });
   return {
-    areaWithoutFrontM2: computeEnvelope(withoutFront).envelopeAreaM2,
-    areaWithoutSideM2: computeEnvelope(withoutSide).envelopeAreaM2,
-    areaWithoutHeightM2: computeEnvelope(withoutHeight).envelopeAreaM2,
+    areaWithoutFrontM2: computeEnvelope(withoutFront, options).envelopeAreaM2,
+    areaWithoutSideM2: computeEnvelope(withoutSide, options).envelopeAreaM2,
+    areaWithoutHeightM2: computeEnvelope(withoutHeight, options).envelopeAreaM2,
   };
 }
 
@@ -455,8 +487,9 @@ function buildDesignLayerData() {
 }
 
 function buildLayerData(envelope) {
+  const drawIsRendering = toolMode === "draw" && !closed;
   let plotLine = emptyFeatureCollection();
-  if (ring.length >= 2) {
+  if (!drawIsRendering && ring.length >= 2) {
     const coords = closed && ring.length >= 3 ? [...ring, ring[0]] : ring;
     plotLine = {
       type: "FeatureCollection",
@@ -465,7 +498,7 @@ function buildLayerData(envelope) {
   }
   const vertices = {
     type: "FeatureCollection",
-    features: ring.map((point) => ({
+    features: drawIsRendering ? [] : ring.map((point) => ({
       type: "Feature",
       properties: {},
       geometry: { type: "Point", coordinates: point },
@@ -685,8 +718,8 @@ function updateSources() {
   }
 }
 
-function refresh() {
-  const law = lawInputs();
+function updateCheapReadouts(lawInput) {
+  const law = lawInput ?? lawInputs();
   updateLawReadouts(law);
   const frontCount = edgeClasses.filter((cls) => cls === "front").length;
   const rearCount = edgeClasses.filter((cls) => cls === "rear").length;
@@ -695,7 +728,16 @@ function refresh() {
   el("rear-count").textContent = String(rearCount);
   el("plot-area").textContent = ring.length >= 3 ? `${ringAreaM2(ring).toFixed(1)} m2` : "0 m2";
   el("perimeter").textContent = `${perimeterM().toFixed(1)} m`;
-  const envelope = computeEnvelope(law);
+  return law;
+}
+
+function doRefresh(options = {}) {
+  const preview = Boolean(options.preview);
+  if (preview) window.__refreshStats.previewRuns++;
+  else window.__refreshStats.settledRuns++;
+  const law = updateCheapReadouts();
+  const frontCount = edgeClasses.filter((cls) => cls === "front").length;
+  const envelope = computeEnvelope(law, { preview });
   lastEnvelopeForLayers = envelope;
   el("envelope-area").textContent = envelope.text;
   const hasClosedPlot = closed && ring.length >= 3;
@@ -709,7 +751,7 @@ function refresh() {
   if (draggingVertex < 0) {
     const assessed = hasClosedPlot && frontCount > 0;
     const areas = assessed
-      ? bindingAreas(law)
+      ? bindingAreas(law, { preview })
       : { areaWithoutFrontM2: 0, areaWithoutSideM2: 0, areaWithoutHeightM2: 0 };
     const binding = bindingCutLabelData({
       areaWithAllM2: envelope.envelopeAreaM2,
@@ -727,6 +769,10 @@ function refresh() {
   renderChecklist(law, envelope);
   updateDesigns(law, envelope, hasClosedPlot, frontCount);
   updateSources();
+}
+
+function refresh() {
+  doRefresh({ preview: false });
 }
 
 function showStyleError(text) {
@@ -762,52 +808,122 @@ function screenPoint(lngLat) {
   return { x: point.x, y: point.y };
 }
 
-function screenSegmentDistance(clickPoint, a, b) {
-  const pa = screenPoint(a);
-  const pb = screenPoint(b);
-  const dx = pb.x - pa.x;
-  const dy = pb.y - pa.y;
-  const len2 = dx * dx + dy * dy;
-  if (len2 <= 1e-9) return Math.hypot(clickPoint.x - pa.x, clickPoint.y - pa.y);
-  const t = Math.max(0, Math.min(1, ((clickPoint.x - pa.x) * dx + (clickPoint.y - pa.y) * dy) / len2));
-  return Math.hypot(clickPoint.x - (pa.x + t * dx), clickPoint.y - (pa.y + t * dy));
+function drawFeatureRing(feature) {
+  const raw = feature?.geometry?.coordinates?.[0];
+  if (!Array.isArray(raw)) return [];
+  let pts = raw
+    .filter((p) => Array.isArray(p) && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1])))
+    .map((p) => [Number(p[0]), Number(p[1])]);
+  if (pts.length >= 2 && pts[0][0] === pts[pts.length - 1][0] && pts[0][1] === pts[pts.length - 1][1]) {
+    pts = pts.slice(0, -1);
+  }
+  return pts;
 }
 
-function nearestVertexIndex(clickPoint) {
-  let best = -1;
-  let bestDistance = Infinity;
-  for (let i = 0; i < ring.length; i++) {
-    const point = screenPoint(ring[i]);
-    const distance = Math.hypot(clickPoint.x - point.x, clickPoint.y - point.y);
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = i;
+function syncRingFromDrawFeature(feature, completed) {
+  let pts = drawFeatureRing(feature);
+  if (!completed && pts.length > 0) pts = pts.slice(0, -1);
+  ring = pts;
+  edgeClasses = pts.map(() => "side");
+  closed = completed ? pts.length >= 3 : false;
+  if (feature?.id) drawFeatureId = feature.id;
+  return pts;
+}
+
+function updateRotateGate() {
+  if (!map || !map.dragRotate) return;
+  const enabled = toolMode === "move" || view3dOn || (typeof map.getPitch === "function" && map.getPitch() > 0);
+  if (enabled) map.dragRotate.enable();
+  else map.dragRotate.disable();
+}
+
+function syncDrawModeForTool() {
+  if (!draw || typeof draw.getMode !== "function") return;
+  try {
+    if (toolMode === "draw" && !closed) {
+      if (draw.getMode() !== "draw_polygon") {
+        draw.deleteAll();
+        drawFeatureId = null;
+        draw.changeMode("draw_polygon");
+      }
+    } else if (draw.getMode() !== "static") {
+      draw.changeMode("static");
     }
+  } catch {
+    setMessage("Draw is waiting for the map to load.");
   }
-  return { index: best, distance: bestDistance };
+}
+
+function addCentreVertex() {
+  if (!map || toolMode !== "draw" || closed) return;
+  if (!draw || typeof draw.getMode !== "function" || draw.getMode() !== "draw_polygon" || !activeDrawState?.polygon) {
+    setMessage("Draw a plot first, then add the centre vertex.");
+    return;
+  }
+  const centre = map.getCenter();
+  const state = activeDrawState;
+  state.polygon.updateCoordinate(`0.${state.currentVertexPosition}`, centre.lng, centre.lat);
+  state.currentVertexPosition++;
+  state.polygon.updateCoordinate(`0.${state.currentVertexPosition}`, centre.lng, centre.lat);
+  try { activeDrawCtx?.doRender?.(state.polygon.id); } catch { }
+  const feature = typeof draw.get === "function" ? draw.get(state.polygon.id) : draw.getAll().features[0];
+  if (feature) syncRingFromDrawFeature(feature, false);
+  setMessage("");
+  updateCheapReadouts();
+  schedulePreviewRefresh();
 }
 
 function tryClose() {
   if (closed) return true;
+  if (draw && typeof draw.getMode === "function" && draw.getMode() === "draw_polygon") {
+    const feature = draw.getAll().features[0];
+    const pts = feature ? drawFeatureRing(feature).slice(0, -1) : [];
+    if (pts.length < 3) {
+      setMessage("Need at least 3 vertices to close the plot.");
+      return false;
+    }
+    draw.changeMode("simple_select", { featureIds: [feature.id] });
+    return closed;
+  }
   if (ring.length < 3) {
     setMessage("Need at least 3 vertices to close the plot.");
     return false;
   }
   closed = true;
-  edgeClasses.push("side");
   setMessage("Plot closed. Mark frontage or rear edges, or drag a vertex.");
   if (toolMode === "draw") setTool("move");
   else if (map) map.dragPan.enable();
-  refresh();
+  updateCheapReadouts();
+  scheduleSettledRefresh();
   void requestSurroundingsForPlot();
   return true;
 }
 
 function undoLast() {
   const wasClosed = closed;
+  if (!closed && toolMode === "draw" && draw?.getMode?.() === "draw_polygon" && activeDrawState?.polygon) {
+    const state = activeDrawState;
+    if (state.currentVertexPosition > 0) {
+      const coords = state.polygon.coordinates?.[0] ?? [];
+      const clicked = coords.slice(0, state.currentVertexPosition);
+      const kept = clicked.slice(0, -1);
+      const trail = coords[state.currentVertexPosition] ?? kept[kept.length - 1] ?? coords[coords.length - 1];
+      state.currentVertexPosition = kept.length;
+      state.polygon.setCoordinates(kept.length > 0 ? [[...kept, trail]] : [[]]);
+      try { activeDrawCtx?.doRender?.(state.polygon.id); } catch { }
+      const feature = typeof draw.get === "function" ? draw.get(state.polygon.id) : draw.getAll().features[0];
+      if (feature) syncRingFromDrawFeature(feature, false);
+      else { ring.pop(); edgeClasses.pop(); }
+    }
+    setMessage("");
+    updateCheapReadouts();
+    schedulePreviewRefresh();
+    return;
+  }
   if (ring.length === 0) {
     setMessage("");
-    refresh();
+    updateCheapReadouts();
+    scheduleSettledRefresh();
     return;
   }
   if (closed) {
@@ -816,6 +932,7 @@ function undoLast() {
     if (ring.length === 0) {
       edgeClasses = [];
       closed = false;
+      drawFeatureId = null;
     } else {
       const keptClasses = oldClasses.slice(0, Math.max(0, oldClasses.length - 2));
       keptClasses.push(oldClasses[oldClasses.length - 1] ?? "side");
@@ -832,8 +949,9 @@ function undoLast() {
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else map.dragPan.enable();
   }
-  refresh();
-  if (wasClosed) void requestSurroundingsForPlot();
+  updateCheapReadouts();
+  scheduleSettledRefresh();
+  if (wasClosed && closed && ring.length >= 3) void requestSurroundingsForPlot();
 }
 
 function setTool(nextTool) {
@@ -852,11 +970,17 @@ function setTool(nextTool) {
   }
   const hint = el("map-hint");
   if (hint) hint.hidden = toolMode !== "move";
+  const centreButton = el("centre-point");
+  if (centreButton) centreButton.hidden = toolMode !== "draw";
+  const centreCrosshair = el("centre-crosshair");
+  if (centreCrosshair) centreCrosshair.hidden = toolMode !== "draw";
   if (map) {
     if (toolMode === "move") map.doubleClickZoom.enable();
     else map.doubleClickZoom.disable();
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else if (draggingVertex < 0) map.dragPan.enable();
+    updateRotateGate();
+    syncDrawModeForTool();
     try {
       const canvas = typeof map.getCanvas === "function" ? map.getCanvas() : null;
       if (canvas) {
@@ -881,38 +1005,37 @@ function handleMapClick(event) {
   if (toolMode === "frontage" || toolMode === "rear") {
     if (!closed || ring.length < 2) return;
     const markedClass = toolMode === "frontage" ? "front" : "rear";
-    let bestIndex = -1;
-    let bestDistance = Infinity;
-    for (let i = 0; i < ring.length; i++) {
-      const a = ring[i];
-      const b = ring[(i + 1) % ring.length];
-      const distance = screenSegmentDistance(event.point, a, b);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        bestIndex = i;
-      }
-    }
-    if (bestIndex >= 0 && bestDistance <= 12) {
+    const edgePairsPx = ring.map((point, i) => [
+      screenPoint(point),
+      screenPoint(ring[(i + 1) % ring.length]),
+    ]);
+    const bestIndex = nearestEdgeIndex(event.point, edgePairsPx, 28);
+    if (bestIndex >= 0) {
       edgeClasses[bestIndex] = edgeClasses[bestIndex] === markedClass ? "side" : markedClass;
       setMessage("");
-      refresh();
+      updateCheapReadouts();
+      const frontCountNow = edgeClasses.filter((cls) => cls === "front").length;
+      el("state-message").textContent = frontCountNow > 0
+        ? `Frontage marked: ${frontCountNow} edge(s).`
+        : "Mark the road-facing frontage edge next. Front and height rules need a marked frontage.";
+      scheduleSettledRefresh();
+    } else if (edgeClasses.filter((cls) => cls === "front").length > 0) {
+      el("state-message").textContent = "Tap an edge to mark it.";
     }
     return;
   }
   if (toolMode !== "draw") return;
   if (closed) return;
-  if (ring.length >= 3) {
-    const first = screenPoint(ring[0]);
-    const distance = Math.hypot(event.point.x - first.x, event.point.y - first.y);
-    if (distance <= 12) {
-      tryClose();
-      return;
-    }
+  if (!draw || typeof draw.getMode !== "function") return;
+  if (draw.getMode() !== "draw_polygon") {
+    syncDrawModeForTool();
+    return;
   }
-  ring.push([event.lngLat.lng, event.lngLat.lat]);
-  if (ring.length > 1) edgeClasses.push("side");
+  const feature = draw.getAll().features[0];
+  if (feature) syncRingFromDrawFeature(feature, false);
   setMessage("");
-  refresh();
+  updateCheapReadouts();
+  schedulePreviewRefresh();
 }
 
 if (window.matchMedia("(max-width: 640px)").matches) {
@@ -930,6 +1053,7 @@ el("tool-frontage")?.addEventListener("click", () => setTool("frontage"));
 el("tool-rear")?.addEventListener("click", () => setTool("rear"));
 el("toolbar-close")?.addEventListener("click", () => tryClose());
 el("toolbar-undo")?.addEventListener("click", () => undoLast());
+el("centre-point")?.addEventListener("click", () => addCentreVertex());
 el("design-a-button").addEventListener("click", () => {
   selectedDesign = "a";
   syncDesignButtons();
@@ -947,7 +1071,10 @@ function toggle3d() {
     toolbar3d.classList.toggle("active", view3dOn);
     toolbar3d.setAttribute("aria-pressed", String(view3dOn));
   }
-  if (map) map.setPitch(view3dOn ? 60 : 0);
+  if (map) {
+    map.setPitch(view3dOn ? 60 : 0);
+    updateRotateGate();
+  }
 }
 el("toolbar-3d")?.addEventListener("click", toggle3d);
 for (const id of [
@@ -959,10 +1086,223 @@ for (const id of [
   "layer-height",
   "floor-height",
 ]) {
-  el(id).addEventListener("input", () => refresh());
-  el(id).addEventListener("change", () => refresh());
+  el(id).addEventListener("input", () => {
+    updateCheapReadouts();
+    schedulePreviewRefresh();
+  });
+  el(id).addEventListener("change", () => scheduleSettledRefresh());
 }
 setTool("move");
+
+const DRAW_STYLES = [
+  {
+    id: "gl-draw-polygon-fill",
+    type: "fill",
+    filter: ["all", ["==", "$type", "Polygon"]],
+    paint: {
+      "fill-color": ["case", ["==", ["get", "active"], "true"], "#fbb03b", "#3bb2d0"],
+      "fill-opacity": 0.1,
+    },
+  },
+  {
+    id: "gl-draw-lines",
+    type: "line",
+    filter: ["any", ["==", "$type", "LineString"], ["==", "$type", "Polygon"]],
+    layout: { "line-cap": "round", "line-join": "round" },
+    paint: {
+      "line-color": ["case", ["==", ["get", "active"], "true"], "#fbb03b", "#3bb2d0"],
+      "line-dasharray": [2, 1],
+      "line-width": 2,
+    },
+  },
+  {
+    id: "gl-draw-point-outer",
+    type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "feature"]],
+    paint: {
+      "circle-radius": ["case", ["==", ["get", "active"], "true"], 7, 5],
+      "circle-color": "#fff",
+    },
+  },
+  {
+    id: "gl-draw-point-inner",
+    type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "feature"]],
+    paint: {
+      "circle-radius": ["case", ["==", ["get", "active"], "true"], 5, 3],
+      "circle-color": ["case", ["==", ["get", "active"], "true"], "#fbb03b", "#3bb2d0"],
+    },
+  },
+  {
+    id: "gl-draw-vertex-outer",
+    type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "vertex"], ["!=", "mode", "simple_select"]],
+    paint: {
+      "circle-radius": ["case", ["==", ["get", "active"], "true"], 7, 5],
+      "circle-color": "#fff",
+    },
+  },
+  {
+    id: "gl-draw-vertex-inner",
+    type: "circle",
+    filter: ["all", ["==", "$type", "Point"], ["==", "meta", "vertex"], ["!=", "mode", "simple_select"]],
+    paint: {
+      "circle-radius": ["case", ["==", ["get", "active"], "true"], 5, 3],
+      "circle-color": "#fbb03b",
+    },
+  },
+  {
+    id: "gl-draw-midpoint",
+    type: "circle",
+    filter: ["all", ["==", "meta", "midpoint"]],
+    paint: { "circle-radius": 3, "circle-color": "#fbb03b" },
+  },
+];
+
+function createDrawModes(MapboxDrawCtor) {
+  const base = MapboxDrawCtor.modes;
+  const polygonMode = {
+    ...base.draw_polygon,
+    onClick(state, e) {
+      const meta = e.featureTarget?.properties?.meta;
+      const coords = state.polygon?.coordinates?.[0] ?? [];
+      const prev = state.currentVertexPosition > 0 ? coords[state.currentVertexPosition - 1] : null;
+      const atPrev = Boolean(prev && e.lngLat && e.lngLat.lng === prev[0] && e.lngLat.lat === prev[1]);
+      if (meta === "vertex") {
+        let target = null;
+        const props = e.featureTarget.properties ?? {};
+        try {
+          if (props.parent === state.polygon.id && props.coord_path) target = state.polygon.getCoordinate(props.coord_path);
+        } catch { }
+        const clicked = coords.slice(0, state.currentVertexPosition);
+        const clickedIndex = target
+          ? clicked.findIndex((c) => c[0] === target[0] && c[1] === target[1])
+          : -1;
+        if (clickedIndex >= 0 && state.currentVertexPosition < 3) return true;
+        if (clickedIndex >= 0) return base.draw_polygon.clickOnVertex.call(this, state, e);
+        return base.draw_polygon.clickAnywhere.call(this, state, e);
+      }
+      if (atPrev && state.currentVertexPosition < 3) return true;
+      return base.draw_polygon.onClick.call(this, state, e);
+    },
+    onTap(state, e) {
+      return this.onClick(state, e);
+    },
+    onKeyUp(state, e) {
+      if (e.keyCode === 13 && state.currentVertexPosition < 3) return true;
+      return base.draw_polygon.onKeyUp.call(this, state, e);
+    },
+    onSetup(opts) {
+      const state = base.draw_polygon.onSetup.call(this, opts);
+      activeDrawState = state;
+      activeDrawCtx = this;
+      return state;
+    },
+    onStop(state) {
+      const result = base.draw_polygon.onStop.call(this, state);
+      if (activeDrawState === state) {
+        activeDrawState = null;
+        activeDrawCtx = null;
+      }
+      return result;
+    },
+  };
+  const simpleSelectMode = {
+    ...base.simple_select,
+    onClick(state, e) {
+      if (e.featureTarget) return true;
+      return base.simple_select.onClick.call(this, state, e);
+    },
+    onTap(state, e) {
+      return this.onClick(state, e);
+    },
+    onMouseDown(state, e) {
+      if (e.featureTarget?.properties?.meta === "feature" && e.featureTarget?.properties?.active === "true") return true;
+      return base.simple_select.onMouseDown.call(this, state, e);
+    },
+    onDrag() {
+      return true;
+    },
+  };
+  const staticMode = {
+    onSetup() {
+      this.clearSelectedFeatures();
+      return {};
+    },
+    toDisplayFeatures(state, geojson, display) {
+      geojson.properties.active = "false";
+      display(geojson);
+    },
+  };
+  return {
+    draw_polygon: polygonMode,
+    simple_select: simpleSelectMode,
+    static: staticMode,
+  };
+}
+
+function setupDrawControl() {
+  if (!window.MapboxDraw) {
+    setMessage("Mapbox Draw did not load from the CDN.");
+    return null;
+  }
+  try {
+    draw = new window.MapboxDraw({
+      displayControlsDefault: false,
+      controls: {
+        point: false,
+        line_string: false,
+        polygon: false,
+        trash: false,
+        combine_features: false,
+        uncombine_features: false,
+      },
+      styles: DRAW_STYLES,
+      modes: createDrawModes(window.MapboxDraw),
+      defaultMode: "static",
+      keybindings: true,
+      boxSelect: false,
+      clickBuffer: 2,
+      touchBuffer: 25,
+    });
+    map.addControl(draw, "top-left");
+    window.__drawControl = draw;
+    map.on("draw.create", (event) => {
+      const feature = event.features?.[0];
+      if (!feature) return;
+      syncRingFromDrawFeature(feature, true);
+      setMessage("Plot closed. Mark frontage or rear edges, or drag a vertex.");
+      try { draw.deleteAll(); } catch { }
+      drawFeatureId = null;
+      updateCheapReadouts();
+      scheduleSettledRefresh();
+      void requestSurroundingsForPlot();
+      queueMicrotask(() => {
+        if (toolMode === "draw") setTool("move");
+      });
+    });
+    map.on("draw.update", (event) => {
+      const feature = event.features?.[0];
+      if (!feature) return;
+      syncRingFromDrawFeature(feature, closed);
+      updateCheapReadouts();
+      scheduleSettledRefresh();
+    });
+    map.on("draw.delete", () => {
+      ring = [];
+      edgeClasses = [];
+      closed = false;
+      drawFeatureId = null;
+      updateCheapReadouts();
+      scheduleSettledRefresh();
+    });
+    return draw;
+  } catch (error) {
+    setMessage(`Draw control failed to load. ${error.message}`);
+    draw = null;
+    return null;
+  }
+}
 
 window.__styleLoaded = null;
 window.__styleName = null;
@@ -976,11 +1316,15 @@ if (!window.maplibregl) {
     center: [100.565, 13.756],
     zoom: 17,
     attributionControl: { compact: false },
+    pixelRatio: Math.min(window.devicePixelRatio || 1, 2),
+    fadeDuration: 0,
   });
   window.__shellMap = map;
   map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: true }), "bottom-right");
   map.touchZoomRotate.enable();
   map.touchPitch.enable();
+  setupDrawControl();
+  map.on("pitchchange", () => updateRotateGate());
   setTool(toolMode);
 
   const primaryTimer = window.setTimeout(() => {
@@ -1013,26 +1357,38 @@ if (!window.maplibregl) {
   });
   map.on("mousedown", (event) => {
     if (!closed || (toolMode !== "draw" && toolMode !== "move") || ring.length === 0) return;
-    const nearest = nearestVertexIndex(event.point);
-    if (nearest.index >= 0 && nearest.distance <= 10) {
-      draggingVertex = nearest.index;
+    const verticesPx = ring.map((point) => screenPoint(point));
+    const nearest = nearestVertexIndex(event.point, verticesPx, 36);
+    if (nearest >= 0) {
+      draggingVertex = nearest;
       map.dragPan.disable();
+      const pointerId = event.originalEvent?.pointerId;
+      if (pointerId !== undefined) {
+        try { map.getContainer().setPointerCapture(pointerId); } catch { }
+      }
     }
   });
-  map.on("mousemove", (event) => {
+  const mapContainer = map.getContainer();
+  mapContainer.addEventListener("pointermove", (event) => {
     if (draggingVertex < 0) return;
-    ring[draggingVertex] = [event.lngLat.lng, event.lngLat.lat];
-    refresh();
+    const rect = mapContainer.getBoundingClientRect();
+    const lngLat = map.unproject([event.clientX - rect.left, event.clientY - rect.top]);
+    ring[draggingVertex] = [lngLat.lng, lngLat.lat];
+    updateCheapReadouts();
+    schedulePreviewRefresh();
   });
-  window.addEventListener("mouseup", () => {
+  function endVertexDrag() {
     if (draggingVertex < 0) return;
     draggingVertex = -1;
     suppressNextClick = true;
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else map.dragPan.enable();
-    refresh();
+    updateCheapReadouts();
+    scheduleSettledRefresh();
     void requestSurroundingsForPlot();
-  });
+  }
+  mapContainer.addEventListener("pointerup", endVertexDrag);
+  window.addEventListener("pointerup", endVertexDrag);
 
   window.__shellTimer = fallbackTimer;
 }
@@ -1045,6 +1401,10 @@ window.__shellState = () => ({
   mode: toolMode,
   toolMode,
   styleLoaded: window.__styleLoaded,
+  drawMode: draw?.getMode?.() ?? null,
+  kernel: envelopeKernel.kernelName(),
+  fallback: envelopeKernel.isFallback(),
+  draggingVertex,
 });
 
 applySurroundingsResult(getSampleSurroundings());

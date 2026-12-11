@@ -6,6 +6,7 @@
 <title>Step 5 surroundings</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-draw@1.5.0/dist/mapbox-gl-draw.css">
 <style>
   html, body { margin: 0; height: 100%; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
   #panel-toggle { position: fixed; top: 12px; left: 12px; width: 48px; height: 48px; min-width: 48px; min-height: 48px; z-index: 30; border-radius: 12px; border: 1px solid #bbb; background: #f7f7f2; color: #1c1c1c; font-size: 20px; line-height: 1; padding: 0; display: grid; place-items: center; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
@@ -19,6 +20,10 @@
   #toolbar button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; padding: 0; display: grid; place-items: center; border: 1px solid #bbb; border-radius: 12px; background: #fff; color: #1c1c1c; }
   #toolbar button.active { outline: 2px solid #1c1c1c; background: #1c1c1c; color: #fff; }
   #toolbar svg { width: 20px; height: 20px; flex-shrink: 0; }
+  #toolbar button[hidden] { display: none; }
+  #centre-crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 24; pointer-events: none; color: #1c1c1c; }
+  #centre-crosshair[hidden] { display: none; }
+  #centre-crosshair svg { width: 36px; height: 36px; display: block; }
   #map-hint { position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 25; pointer-events: none; background: #f7f7f2; color: #1c1c1c; border-radius: 999px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-size: 11px; line-height: 1.35; padding: 6px 10px; max-width: min(440px, calc(100vw - 24px)); box-sizing: border-box; }
   #map-hint[hidden] { display: none; }
   .map-hint-mobile { display: none; }
@@ -79,22 +84,24 @@
   caption { font-size: 12px; text-align: left; padding: 4px 0; }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-draw@1.5.0/dist/mapbox-gl-draw.js"></script>
 </head>
 <body>
 <button id="panel-toggle" type="button" aria-label="Toggle panel" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
 <div id="toolbar" role="toolbar" aria-label="Map tools">
-  <button id="tool-move" type="button" class="active" aria-label="Move (pan map)" title="Move (pan map)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v18M3 12h18M12 3L9 6m3-3 3 3M12 21l-3-3m3 3 3-3M3 12l3-3M3 12l3 3M21 12l-3-3m3 3-3 3"/></svg><span class="toolbar-label">Move</span></button>
-  <button id="tool-draw" type="button" aria-label="Draw plot" title="Draw plot" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/></svg><span class="toolbar-label">Draw</span></button>
-  <button id="toolbar-close" type="button" aria-label="Close plot" title="Close plot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 12.5l5 5L20 6.5"/></svg><span class="toolbar-label">Close</span></button>
-  <button id="toolbar-undo" type="button" aria-label="Undo last point" title="Undo last point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg><span class="toolbar-label">Undo</span></button>
-  <button id="tool-frontage" type="button" aria-label="Mark frontage edge" title="Mark frontage edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 20h18"/><path d="M7 20L9.5 5M17 20L14.5 5M9.5 5h5"/></svg><span class="toolbar-label">Front</span></button>
-  <button id="tool-rear" type="button" aria-label="Mark rear edge" title="Mark rear edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3 4h18"/><path d="M7 4l2.5 16M17 4l-2.5 16M9.5 20h5"/></svg><span class="toolbar-label">Rear</span></button>
-  <button id="toolbar-3d" type="button" aria-label="Toggle 3D view" title="Toggle 3D view" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12L4 7.5M12 12v9"/></svg><span class="toolbar-label">3D</span></button>
+  <button id="tool-move" type="button" class="active" aria-label="Move (pan map)" title="Move (pan map)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg><span class="toolbar-label">Move</span></button>
+  <button id="tool-draw" type="button" aria-label="Draw plot" title="Draw plot" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 13-.654-4.736a4 4 0 0 0-2.756-3.266l-9.163-2.9a2 2 0 0 0-2.017.493l-.82.819a2 2 0 0 0-.492 2.017l2.9 9.163a4 4 0 0 0 3.266 2.756L13 18"/><path d="M18.648 12.352a1.205 1.205 0 0 1 1.704 0l1.296 1.296a1.205 1.205 0 0 1 0 1.704l-6.296 6.296a1.205 1.205 0 0 1-1.704 0l-1.296-1.296a1.205 1.205 0 0 1 0-1.704z"/><path d="m3 3 6.586 6.586"/><circle cx="11" cy="11" r="2"/></svg><span class="toolbar-label">Draw</span></button>
+  <button id="toolbar-close" type="button" aria-label="Close plot" title="Close plot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg><span class="toolbar-label">Close</span></button>
+  <button id="toolbar-undo" type="button" aria-label="Undo last point" title="Undo last point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span class="toolbar-label">Undo</span></button>
+  <button id="centre-point" type="button" aria-label="Add vertex at map centre" title="Add vertex at map centre" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg><span class="toolbar-label">Centre</span></button>
+  <button id="tool-frontage" type="button" aria-label="Mark frontage edge" title="Mark frontage edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg><span class="toolbar-label">Front</span></button>
+  <button id="tool-rear" type="button" aria-label="Mark rear edge" title="Mark rear edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 13v8"/><path d="M12 3v3"/><path d="M18.172 6a2 2 0 0 1 1.414.586l2.06 2.06a1.207 1.207 0 0 1 0 1.708l-2.06 2.06a2 2 0 0 1-1.414.586H4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1z"/></svg><span class="toolbar-label">Rear</span></button>
+  <button id="toolbar-3d" type="button" aria-label="Toggle 3D view" title="Toggle 3D view" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span class="toolbar-label">3D</span></button>
 </div>
 <aside id="panel">
   <h1>Law shell and designs</h1>
   <div id="style-error" role="alert"></div>
-  <p>Move is the default. Drag the map to pan. Choose Draw plot, click the map to add vertices, then close with Close plot, a double click, or a click near the first vertex. Drag a vertex dot after closing.</p>
+  <p>Move is the default. Drag the map to pan. Choose Draw plot, click the map to add vertices, use Centre to add the map centre point, then close with Close, a double click, or a click on the first vertex. Drag a vertex dot after closing.</p>
   <div id="message" aria-live="polite"></div>
 
   <h2>Readouts</h2>
@@ -161,13 +168,14 @@
   <table id="timing-table">
     <caption>browser timing: median of 5 runs per shape, performance.now in this browser</caption>
     <thead>
-      <tr><th>Shape</th><th>JS m2</th><th>Python m2</th><th>Delta m2</th><th>Valid</th><th>Comp.</th><th>Median ms</th></tr>
+      <tr><th>Shape</th><th>Kernel m2</th><th>Python m2</th><th>Delta m2</th><th>Valid</th><th>Comp.</th><th>Median ms</th></tr>
     </thead>
     <tbody></tbody>
   </table>
   </details>
 </aside>
 <div id="map"></div>
+<div id="centre-crosshair" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg></div>
 <div id="map-hint"><span class="map-hint-desktop">Right-drag or Ctrl-drag rotate · Scroll or pinch zoom · Double-click zoom</span><span class="map-hint-mobile">Two-finger drag tilt · Pinch zoom · Two-finger twist rotate</span></div>
 <script type="module" src="./src/main.mjs"></script>
 </body>
