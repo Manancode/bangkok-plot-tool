@@ -850,9 +850,6 @@ function setTool(nextTool) {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   }
-  el("btn-draw")?.classList.toggle("active", toolMode === "draw");
-  el("btn-mark-front")?.classList.toggle("active", toolMode === "frontage");
-  el("btn-mark-rear")?.classList.toggle("active", toolMode === "rear");
   if (map) {
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else if (draggingVertex < 0) map.dragPan.enable();
@@ -919,11 +916,6 @@ el("panel-toggle").addEventListener("click", () => {
   const closed = panel.classList.toggle("panel-closed");
   el("panel-toggle").setAttribute("aria-expanded", String(!closed));
 });
-el("btn-draw").addEventListener("click", () => setTool("draw"));
-el("btn-mark-front").addEventListener("click", () => setTool("frontage"));
-el("btn-mark-rear").addEventListener("click", () => setTool("rear"));
-el("btn-close").addEventListener("click", () => tryClose());
-el("btn-undo").addEventListener("click", () => undoLast());
 el("tool-move")?.addEventListener("click", () => setTool("move"));
 el("tool-draw")?.addEventListener("click", () => setTool("draw"));
 el("tool-frontage")?.addEventListener("click", () => setTool("frontage"));
@@ -942,7 +934,6 @@ el("design-b-button").addEventListener("click", () => {
 });
 function toggle3d() {
   view3dOn = !view3dOn;
-  el("view-3d-button")?.classList.toggle("active", view3dOn);
   const toolbar3d = el("toolbar-3d");
   if (toolbar3d) {
     toolbar3d.classList.toggle("active", view3dOn);
@@ -950,7 +941,6 @@ function toggle3d() {
   }
   if (map) map.setPitch(view3dOn ? 60 : 0);
 }
-el("view-3d-button").addEventListener("click", toggle3d);
 el("toolbar-3d")?.addEventListener("click", toggle3d);
 for (const id of [
   "road-width",

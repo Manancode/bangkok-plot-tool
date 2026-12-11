@@ -104,6 +104,8 @@ def main():
                     movePressed: moveBtn.getAttribute('aria-pressed'),
                     toolMode: window.__shellState ? window.__shellState().toolMode : null,
                     panelDisplay: getComputedStyle(document.getElementById('panel')).display,
+                    removedPanelButtonsPresent: ['btn-draw', 'btn-close', 'btn-undo', 'btn-mark-front', 'btn-mark-rear', 'view-3d-button'].map((id) => document.getElementById(id)).filter(Boolean).map((elx) => elx.id),
+                    toolbarButtonsPresent: ['tool-move', 'tool-draw', 'toolbar-close', 'toolbar-undo', 'tool-frontage', 'tool-rear', 'toolbar-3d'].every((id) => document.getElementById(id)),
                   };
                 }"""
             )
@@ -166,8 +168,7 @@ def main():
             for x, y in screen_points:
                 page.mouse.click(x, y)
                 page.wait_for_timeout(200)
-            first_x, first_y = screen_points[0]
-            page.mouse.click(first_x + 2, first_y + 1)
+            page.locator("#toolbar-close").click()
             page.wait_for_timeout(300)
             closed = page.evaluate("window.__shellState ? window.__shellState().closed : false")
 
@@ -430,7 +431,7 @@ def main():
                 and re.search(r"\d+(?:\.\d+)?\s*m2", bangkok_a_row_text)
             )
 
-            page.locator("#view-3d-button").click()
+            page.locator("#toolbar-3d").click()
             page.wait_for_timeout(900)
             design_pitch_m = page.evaluate(
                 "window.__shellMap ? window.__shellMap.getPitch() : null"
@@ -440,7 +441,7 @@ def main():
             )
             page.wait_for_timeout(400)
             page.screenshot(path=str(DESIGNS_SCREENSHOT))
-            page.locator("#view-3d-button").click()
+            page.locator("#toolbar-3d").click()
             page.wait_for_timeout(900)
             design_pitch_flat_m = page.evaluate(
                 "window.__shellMap ? window.__shellMap.getPitch() : null"
@@ -710,6 +711,8 @@ def main():
             assert toolbar_default_state["moveActive"], f"tool-move not active at load: {toolbar_default_state}"
             assert toolbar_default_state["movePressed"] == "true", f"tool-move aria-pressed at load: {toolbar_default_state}"
             assert toolbar_default_state["toolMode"] == "move", f"toolMode at load: {toolbar_default_state}"
+            assert not toolbar_default_state["removedPanelButtonsPresent"], f"removed panel buttons still in DOM: {toolbar_default_state['removedPanelButtonsPresent']}"
+            assert toolbar_default_state["toolbarButtonsPresent"], f"toolbar buttons missing at load: {toolbar_default_state}"
             pan_lng_delta = abs(pan_after[0] - pan_before[0]) if pan_before and pan_after else 0
             pan_lat_delta = abs(pan_after[1] - pan_before[1]) if pan_before and pan_after else 0
             assert pan_lng_delta > 0.0001 or pan_lat_delta > 0.0001, f"pan at load did not move centre: before={pan_before} after={pan_after}"
@@ -729,7 +732,8 @@ def main():
             front_count = int(panel["frontEdges"])
             plot_area_value = parse_number(panel["plotArea"]) or 0.0
             assert front_count >= 1, f"front edge count {front_count} < 1; panel={panel}"
-            assert closed, "plot did not close when clicking near the first point"
+            assert front_count == 1, f"front edge count {front_count} != 1 after toolbar-only marking; panel={panel}"
+            assert closed, "plot did not close via toolbar-close"
             assert plot_area_value > 0, f"plot area not non-zero: {panel['plotArea']}"
             assert len(timing_rows_dom) >= 3, f"timing rows missing: {timing_rows_dom}"
             for row in timing_rows_dom:

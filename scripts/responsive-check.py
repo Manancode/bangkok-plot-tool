@@ -12,9 +12,9 @@ from playwright.sync_api import sync_playwright
 APP_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR = APP_DIR.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
-SCREENSHOT_1280 = WORKSPACE_DIR / "responsive-1280.png"
-SCREENSHOT_390_CLOSED = WORKSPACE_DIR / "responsive-390-closed.png"
-SCREENSHOT_390_OPEN = WORKSPACE_DIR / "responsive-390-open.png"
+SCREENSHOT_1280 = WORKSPACE_DIR / "toolbar-desktop.png"
+SCREENSHOT_390_CLOSED = WORKSPACE_DIR / "toolbar-mobile-closed.png"
+SCREENSHOT_390_OPEN = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
 
 
@@ -65,6 +65,8 @@ def measure(page, screenshot, console_errors, viewport):
           ariaExpanded: document.getElementById('panel-toggle').getAttribute('aria-expanded'),
           panelDisplay: getComputedStyle(document.getElementById('panel')).display,
           panelVisible: document.getElementById('panel').offsetParent !== null || getComputedStyle(document.getElementById('panel')).display !== 'none',
+          toolbarLabelDisplay: (() => { const s = document.querySelector('.toolbar-label'); return s ? getComputedStyle(s).display : null; })(),
+          toolbarButtonCount: document.querySelectorAll('#toolbar button').length,
         })"""
     )
     page.screenshot(path=str(screenshot))
@@ -76,6 +78,8 @@ def measure(page, screenshot, console_errors, viewport):
         "toggleAriaExpanded": toggle["ariaExpanded"],
         "panelDisplay": toggle["panelDisplay"],
         "panelVisible": panel_box is not None and toggle["panelDisplay"] != "none",
+        "toolbarLabelDisplay": toggle["toolbarLabelDisplay"],
+        "toolbarButtonCount": toggle["toolbarButtonCount"],
         "screenshot": str(screenshot),
         "consoleErrors": list(console_errors),
     }
@@ -106,7 +110,7 @@ def main():
             page.close()
 
             page, errors = load_page(browser, port, 390, 844)
-            before = measure(page, WORKSPACE_DIR / "responsive-390-open.png", errors, {"width": 390, "height": 844})
+            before = measure(page, SCREENSHOT_390_OPEN, errors, {"width": 390, "height": 844})
             results["390x844-before-toggle"] = before
             page.locator("#panel-toggle").click()
             page.wait_for_timeout(300)
@@ -159,6 +163,19 @@ def main():
         failures.append(f"768 panel not visible {tablet}")
     if (tablet_panel.get("width") or 9999) > 342:
         failures.append(f"768 panel width > 340 plus tolerance {tablet_panel}")
+
+    if desktop.get("toolbarLabelDisplay") != "none":
+        failures.append(f"1280 toolbar labels not hidden {desktop.get('toolbarLabelDisplay')}")
+    if desktop.get("toolbarButtonCount") != 7:
+        failures.append(f"1280 toolbar button count {desktop.get('toolbarButtonCount')}")
+    for key in ("390x844-closed", "390x844-open"):
+        entry = results.get(key, {})
+        if entry.get("toolbarLabelDisplay") != "block":
+            failures.append(f"{key} toolbar labels not shown {entry.get('toolbarLabelDisplay')}")
+        entry_box = entry.get("toolbarBox") or {}
+        entry_bottom = (entry_box.get("y") or 0) + (entry_box.get("height") or 0)
+        if entry_bottom > 844:
+            failures.append(f"{key} toolbar bottom below viewport {entry_box} bottom={entry_bottom}")
 
     print(json.dumps({"viewports": results, "failures": failures}))
     assert not failures, failures
