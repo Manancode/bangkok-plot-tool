@@ -850,7 +850,11 @@ function setTool(nextTool) {
     button.classList.toggle("active", active);
     button.setAttribute("aria-pressed", String(active));
   }
+  const hint = el("map-hint");
+  if (hint) hint.hidden = toolMode !== "move";
   if (map) {
+    if (toolMode === "move") map.doubleClickZoom.enable();
+    else map.doubleClickZoom.disable();
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else if (draggingVertex < 0) map.dragPan.enable();
     try {
@@ -911,6 +915,10 @@ function handleMapClick(event) {
   refresh();
 }
 
+if (window.matchMedia("(max-width: 640px)").matches) {
+  el("panel").classList.add("panel-closed");
+  el("panel-toggle").setAttribute("aria-expanded", "false");
+}
 el("panel-toggle").addEventListener("click", () => {
   const panel = el("panel");
   const closed = panel.classList.toggle("panel-closed");
@@ -970,8 +978,10 @@ if (!window.maplibregl) {
     attributionControl: { compact: false },
   });
   window.__shellMap = map;
+  map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: true }), "bottom-right");
+  map.touchZoomRotate.enable();
+  map.touchPitch.enable();
   setTool(toolMode);
-  map.doubleClickZoom.disable();
 
   const primaryTimer = window.setTimeout(() => {
     if (!styleLoadedName && !fallbackTried) tryFallbackStyle("Primary style timed out.");

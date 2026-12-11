@@ -13,7 +13,9 @@ APP_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR = APP_DIR.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 SCREENSHOT_1280 = WORKSPACE_DIR / "toolbar-desktop.png"
-SCREENSHOT_390_CLOSED = WORKSPACE_DIR / "toolbar-mobile-closed.png"
+SCREENSHOT_390_CLOSED = WORKSPACE_DIR / "responsive-390-closed.png"
+CONTROLS_MOBILE_SCREENSHOT = WORKSPACE_DIR / "controls-390.png"
+SCREENSHOT_390_RECLOSED = WORKSPACE_DIR / "toolbar-mobile-closed.png"
 SCREENSHOT_390_OPEN = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
 
@@ -67,6 +69,12 @@ def measure(page, screenshot, console_errors, viewport):
           panelVisible: document.getElementById('panel').offsetParent !== null || getComputedStyle(document.getElementById('panel')).display !== 'none',
           toolbarLabelDisplay: (() => { const s = document.querySelector('.toolbar-label'); return s ? getComputedStyle(s).display : null; })(),
           toolbarButtonCount: document.querySelectorAll('#toolbar button').length,
+          hintDisplay: (() => { const h = document.getElementById('map-hint'); return h ? getComputedStyle(h).display : null; })(),
+          hintHidden: (() => { const h = document.getElementById('map-hint'); return h ? h.hidden : null; })(),
+          hintDesktopDisplay: (() => { const s = document.querySelector('.map-hint-desktop'); return s ? getComputedStyle(s).display : null; })(),
+          hintMobileDisplay: (() => { const s = document.querySelector('.map-hint-mobile'); return s ? getComputedStyle(s).display : null; })(),
+          hintMobileText: (() => { const s = document.querySelector('.map-hint-mobile'); return s ? s.textContent : null; })(),
+          hintDesktopText: (() => { const s = document.querySelector('.map-hint-desktop'); return s ? s.textContent : null; })(),
         })"""
     )
     page.screenshot(path=str(screenshot))
@@ -80,6 +88,12 @@ def measure(page, screenshot, console_errors, viewport):
         "panelVisible": panel_box is not None and toggle["panelDisplay"] != "none",
         "toolbarLabelDisplay": toggle["toolbarLabelDisplay"],
         "toolbarButtonCount": toggle["toolbarButtonCount"],
+        "hintDisplay": toggle["hintDisplay"],
+        "hintHidden": toggle["hintHidden"],
+        "hintDesktopDisplay": toggle["hintDesktopDisplay"],
+        "hintMobileDisplay": toggle["hintMobileDisplay"],
+        "hintMobileText": toggle["hintMobileText"],
+        "hintDesktopText": toggle["hintDesktopText"],
         "screenshot": str(screenshot),
         "consoleErrors": list(console_errors),
     }
@@ -110,16 +124,19 @@ def main():
             page.close()
 
             page, errors = load_page(browser, port, 390, 844)
-            before = measure(page, SCREENSHOT_390_OPEN, errors, {"width": 390, "height": 844})
-            results["390x844-before-toggle"] = before
+            initial = measure(page, SCREENSHOT_390_CLOSED, errors, {"width": 390, "height": 844})
+            page.screenshot(path=str(CONTROLS_MOBILE_SCREENSHOT))
+            initial["screenshot"] = str(SCREENSHOT_390_CLOSED)
+            initial["controlsScreenshot"] = str(CONTROLS_MOBILE_SCREENSHOT)
+            results["390x844-initial-closed"] = initial
             page.locator("#panel-toggle").click()
             page.wait_for_timeout(300)
-            closed = measure(page, SCREENSHOT_390_CLOSED, errors, {"width": 390, "height": 844})
-            closed["canvasWidthBeforeToggle"] = (before["canvasBox"] or {}).get("width")
-            results["390x844-closed"] = closed
+            opened = measure(page, SCREENSHOT_390_OPEN, errors, {"width": 390, "height": 844})
+            opened["canvasWidthBeforeToggle"] = (initial["canvasBox"] or {}).get("width")
+            results["390x844-open"] = opened
             page.locator("#panel-toggle").click()
             page.wait_for_timeout(300)
-            results["390x844-open"] = measure(page, SCREENSHOT_390_OPEN, errors, {"width": 390, "height": 844})
+            results["390x844-closed-again"] = measure(page, SCREENSHOT_390_RECLOSED, errors, {"width": 390, "height": 844})
             page.close()
 
             page, errors = load_page(browser, port, 768, 1024)
@@ -136,20 +153,40 @@ def main():
     desktop_toolbar = desktop.get("toolbarBox") or {}
     if abs((desktop_toolbar.get("y") or 9999) - 12) > 2:
         failures.append(f"1280 toolbar not at top 12px {desktop_toolbar}")
-    mobile_toolbar = (results.get("390x844-closed", {}).get("toolbarBox") or {})
+    mobile_toolbar = (results.get("390x844-initial-closed", {}).get("toolbarBox") or {})
     mobile_toolbar_bottom = (mobile_toolbar.get("y") or 0) + (mobile_toolbar.get("height") or 0)
     if abs(mobile_toolbar_bottom - (844 - 12)) > 2:
         failures.append(f"390 toolbar not at bottom 12px {mobile_toolbar} bottom={mobile_toolbar_bottom}")
-    closed = results.get("390x844-closed", {})
-    if closed.get("panelBox") is not None or closed.get("panelDisplay") != "none":
-        failures.append(f"390 closed panel not hidden {closed}")
-    closed_canvas = closed.get("canvasBox") or {}
-    if abs((closed_canvas.get("width") or 0) - 390) > 1:
-        failures.append(f"390 closed canvas width != viewport width {closed_canvas}")
-    if closed.get("canvasWidthBeforeToggle") is not None and closed_canvas.get("width") is not None:
-        if abs(closed_canvas["width"] - closed["canvasWidthBeforeToggle"]) > 1:
-            failures.append(f"390 canvas width changed on toggle {closed['canvasWidthBeforeToggle']} -> {closed_canvas.get('width')}")
+    initial = results.get("390x844-initial-closed", {})
+    if initial.get("panelBox") is not None or initial.get("panelDisplay") != "none":
+        failures.append(f"390 panel not closed by default at load {initial}")
+    if initial.get("toggleAriaExpanded") != "false":
+        failures.append(f"390 panel-toggle aria-expanded not false by default {initial.get('toggleAriaExpanded')}")
+    initial_canvas = initial.get("canvasBox") or {}
+    if abs((initial_canvas.get("width") or 0) - 390) > 1:
+        failures.append(f"390 initial canvas width != viewport width {initial_canvas}")
+    if initial.get("hintDisplay") == "none" or initial.get("hintHidden"):
+        failures.append(f"390 hint chip not visible at load {initial}")
+    if initial.get("hintMobileDisplay") == "none":
+        failures.append(f"390 mobile hint text not shown {initial}")
+    if "Two-finger drag tilt" not in (initial.get("hintMobileText") or ""):
+        failures.append(f"390 mobile hint text wrong {initial.get('hintMobileText')}")
+    if initial.get("hintDesktopDisplay") != "none":
+        failures.append(f"390 desktop hint text shown on mobile {initial.get('hintDesktopDisplay')}")
+    if desktop.get("hintDisplay") == "none" or desktop.get("hintHidden"):
+        failures.append(f"1280 hint chip not visible at load {desktop}")
+    if desktop.get("hintMobileDisplay") != "none":
+        failures.append(f"1280 mobile hint text shown on desktop {desktop.get('hintMobileDisplay')}")
+    if "Right-drag or Ctrl-drag rotate" not in (desktop.get("hintDesktopText") or ""):
+        failures.append(f"1280 desktop hint text wrong {desktop.get('hintDesktopText')}")
+    closed_again = results.get("390x844-closed-again", {})
+    if closed_again.get("panelBox") is not None or closed_again.get("panelDisplay") != "none":
+        failures.append(f"390 panel not hidden after second toggle {closed_again}")
     opened = results.get("390x844-open", {})
+    opened_canvas = opened.get("canvasBox") or {}
+    if opened.get("canvasWidthBeforeToggle") is not None and opened_canvas.get("width") is not None:
+        if abs(opened_canvas["width"] - opened["canvasWidthBeforeToggle"]) > 1:
+            failures.append(f"390 canvas width changed on toggle {opened['canvasWidthBeforeToggle']} -> {opened_canvas.get('width')}")
     opened_panel = opened.get("panelBox") or {}
     if not opened.get("panelVisible"):
         failures.append(f"390 open panel not visible {opened}")
@@ -168,7 +205,7 @@ def main():
         failures.append(f"1280 toolbar labels not hidden {desktop.get('toolbarLabelDisplay')}")
     if desktop.get("toolbarButtonCount") != 7:
         failures.append(f"1280 toolbar button count {desktop.get('toolbarButtonCount')}")
-    for key in ("390x844-closed", "390x844-open"):
+    for key in ("390x844-initial-closed", "390x844-open"):
         entry = results.get(key, {})
         if entry.get("toolbarLabelDisplay") != "block":
             failures.append(f"{key} toolbar labels not shown {entry.get('toolbarLabelDisplay')}")

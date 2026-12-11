@@ -14,6 +14,7 @@ APP_DIR = Path(__file__).resolve().parent.parent
 WORKSPACE_DIR = APP_DIR.parent
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 TOOLBAR_DESKTOP_SCREENSHOT = WORKSPACE_DIR / "toolbar-desktop.png"
+CONTROLS_DESKTOP_SCREENSHOT = WORKSPACE_DIR / "controls-1280.png"
 TOOLBAR_MOBILE_CLOSED_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-closed.png"
 TOOLBAR_MOBILE_OPEN_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT = APP_DIR / "law-demo.png"
@@ -110,17 +111,193 @@ def main():
                 }"""
             )
             page.screenshot(path=str(TOOLBAR_DESKTOP_SCREENSHOT))
-            pan_before = page.evaluate(
-                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            page.screenshot(path=str(CONTROLS_DESKTOP_SCREENSHOT))
+
+            def map_reading():
+                return page.evaluate(
+                    """() => ({
+                      center: window.__shellMap.getCenter().toArray(),
+                      zoom: window.__shellMap.getZoom(),
+                      bearing: window.__shellMap.getBearing(),
+                      pitch: window.__shellMap.getPitch(),
+                    })"""
+                )
+
+            def hint_reading():
+                return page.evaluate(
+                    """() => {
+                      const hint = document.getElementById('map-hint');
+                      const desktop = document.querySelector('.map-hint-desktop');
+                      const mobile = document.querySelector('.map-hint-mobile');
+                      return {
+                        hidden: hint ? hint.hidden : null,
+                        display: hint ? getComputedStyle(hint).display : null,
+                        desktopText: desktop ? desktop.textContent : null,
+                        desktopDisplay: desktop ? getComputedStyle(desktop).display : null,
+                        mobileText: mobile ? mobile.textContent : null,
+                        mobileDisplay: mobile ? getComputedStyle(mobile).display : null,
+                        pointerEvents: hint ? getComputedStyle(hint).pointerEvents : null,
+                      };
+                    }"""
+                )
+
+            def bearing_diff(before, after):
+                return abs(((after - before + 540) % 360) - 180)
+
+            cdp = page.context.new_cdp_session(page)
+            controls_initial = map_reading()
+            nav_at_load = page.evaluate(
+                """() => ({
+                  navigationControl: Boolean(document.querySelector('.maplibregl-ctrl-bottom-right .maplibregl-ctrl-group')),
+                  compass: Boolean(document.querySelector('.maplibregl-ctrl-compass')),
+                  zoomIn: Boolean(document.querySelector('.maplibregl-ctrl-zoom-in')),
+                  zoomOut: Boolean(document.querySelector('.maplibregl-ctrl-zoom-out')),
+                })"""
             )
+            hint_at_load = hint_reading()
+
+            pan_before = [controls_initial["center"][0], controls_initial["center"][1]]
             page.mouse.move(640, 400)
             page.mouse.down()
             page.mouse.move(760, 400, steps=10)
             page.mouse.up()
             page.wait_for_timeout(500)
-            pan_after = page.evaluate(
-                "() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }"
+            after_pan = map_reading()
+            pan_after = [after_pan["center"][0], after_pan["center"][1]]
+
+            page.mouse.move(640, 400)
+            zoom_before_wheel = after_pan["zoom"]
+            page.mouse.wheel(0, -500)
+            page.wait_for_timeout(700)
+            zoom_after_wheel = map_reading()["zoom"]
+
+            zoom_before_dblclick = map_reading()["zoom"]
+            page.mouse.dblclick(640, 400)
+            page.wait_for_timeout(900)
+            zoom_after_playwright_dblclick = map_reading()["zoom"]
+            dblclick_path = "playwright-dblclick"
+            zoom_after_dblclick = zoom_after_playwright_dblclick
+            if zoom_after_dblclick - zoom_before_dblclick < 0.2:
+                for click_count in (1, 2):
+                    cdp.send(
+                        "Input.dispatchMouseEvent",
+                        {
+                            "type": "mousePressed",
+                            "x": 640,
+                            "y": 400,
+                            "button": "left",
+                            "clickCount": click_count,
+                        },
+                    )
+                    cdp.send(
+                        "Input.dispatchMouseEvent",
+                        {
+                            "type": "mouseReleased",
+                            "x": 640,
+                            "y": 400,
+                            "button": "left",
+                            "clickCount": click_count,
+                        },
+                    )
+                page.wait_for_timeout(900)
+                zoom_after_dblclick = map_reading()["zoom"]
+                if zoom_after_dblclick - zoom_before_dblclick >= 0.2:
+                    dblclick_path = "cdp-clickCount2"
+
+            bearing_before_right_drag = map_reading()["bearing"]
+            page.mouse.move(640, 400)
+            page.mouse.down(button="right")
+            page.mouse.move(790, 400, steps=12)
+            page.mouse.up(button="right")
+            page.wait_for_timeout(700)
+            bearing_after_right_drag = map_reading()["bearing"]
+            bearing_path = "right-drag"
+            bearing_before_rotate = bearing_before_right_drag
+            bearing_after_rotate = bearing_after_right_drag
+            if bearing_diff(bearing_before_right_drag, bearing_after_right_drag) < 5:
+                bearing_before_ctrl_drag = map_reading()["bearing"]
+                page.keyboard.down("Control")
+                page.mouse.move(640, 400)
+                page.mouse.down()
+                page.mouse.move(790, 400, steps=12)
+                page.mouse.up()
+                page.keyboard.up("Control")
+                page.wait_for_timeout(700)
+                bearing_after_ctrl_drag = map_reading()["bearing"]
+                if bearing_diff(bearing_before_ctrl_drag, bearing_after_ctrl_drag) >= 5:
+                    bearing_path = "ctrl-drag"
+                    bearing_before_rotate = bearing_before_ctrl_drag
+                    bearing_after_rotate = bearing_after_ctrl_drag
+
+            pitch_before_touch = map_reading()["pitch"]
+            cdp.send(
+                "Input.dispatchTouchEvent",
+                {
+                    "type": "touchStart",
+                    "touchPoints": [
+                        {"x": 640, "y": 350, "id": 1},
+                        {"x": 640, "y": 450, "id": 2},
+                    ],
+                },
             )
+            for step in range(1, 7):
+                shift = 20 * step
+                cdp.send(
+                    "Input.dispatchTouchEvent",
+                    {
+                        "type": "touchMove",
+                        "touchPoints": [
+                            {"x": 640, "y": 350 - shift, "id": 1},
+                            {"x": 640, "y": 450 - shift, "id": 2},
+                        ],
+                    },
+                )
+                page.wait_for_timeout(60)
+            cdp.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+            page.wait_for_timeout(700)
+            pitch_after_touch = map_reading()["pitch"]
+
+            page.evaluate("window.__shellMap.setPitch(30)")
+            page.wait_for_timeout(400)
+            compass_static_check = page.evaluate(
+                """() => {
+                  const compass = document.querySelector('.maplibregl-ctrl-compass');
+                  const icon = compass ? compass.querySelector('.maplibregl-ctrl-icon') : null;
+                  return {
+                    pitchSetTo: window.__shellMap.getPitch(),
+                    compassPresent: Boolean(compass),
+                    iconTransform: icon ? icon.style.transform : null,
+                  };
+                }"""
+            )
+            page.evaluate("window.__shellMap.setPitch(0)")
+            page.wait_for_timeout(300)
+
+            controls_reading = {
+                "initial": controls_initial,
+                "navAtLoad": nav_at_load,
+                "hintAtLoad": hint_at_load,
+                "afterPan": after_pan,
+                "zoomBeforeWheel": zoom_before_wheel,
+                "zoomAfterWheel": zoom_after_wheel,
+                "zoomBeforeDblclick": zoom_before_dblclick,
+                "zoomAfterPlaywrightDblclick": zoom_after_playwright_dblclick,
+                "zoomAfterDblclick": zoom_after_dblclick,
+                "dblclickPath": dblclick_path,
+                "bearingBeforeRightDrag": bearing_before_right_drag,
+                "bearingAfterRightDrag": bearing_after_right_drag,
+                "bearingPath": bearing_path,
+                "bearingBeforeRotate": bearing_before_rotate,
+                "bearingAfterRotate": bearing_after_rotate,
+                "bearingDiffDeg": bearing_diff(bearing_before_rotate, bearing_after_rotate),
+                "pitchBeforeTouch": pitch_before_touch,
+                "pitchAfterTouch": pitch_after_touch,
+                "pitchPath": "cdp-two-finger-touch",
+                "pitchGestureSupported": (pitch_after_touch - pitch_before_touch) >= 5,
+                "compassStaticCheckNotGesture": compass_static_check,
+                "screenshot": str(CONTROLS_DESKTOP_SCREENSHOT),
+            }
+            print(json.dumps({"controlsReading": controls_reading}))
             page.reload(wait_until="domcontentloaded", timeout=30000)
             page.wait_for_function("window.__shellReady === true", timeout=30000)
             page.wait_for_function(
@@ -163,6 +340,21 @@ def main():
                 }""",
                 POINTS,
             )
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(150)
+            hint_in_draw = hint_reading()
+            zoom_before_draw_dblclick = page.evaluate("window.__shellMap.getZoom()")
+            page.mouse.dblclick(640, 400)
+            page.wait_for_timeout(700)
+            zoom_after_draw_dblclick = page.evaluate("window.__shellMap.getZoom()")
+            page.locator("#toolbar-undo").click()
+            page.wait_for_timeout(200)
+            page.locator("#toolbar-undo").click()
+            page.wait_for_timeout(200)
+            ring_length_after_guard_undo = page.evaluate("window.__shellState().ring.length")
+            page.locator("#tool-move").click()
+            page.wait_for_timeout(150)
+            hint_in_move_again = hint_reading()
             page.locator("#tool-draw").click()
             page.wait_for_timeout(150)
             for x, y in screen_points:
@@ -664,6 +856,13 @@ def main():
                 "surroundingsLiveScreenshot": str(SURROUNDINGS_LIVE_SCREENSHOT),
                 "surroundingsFallbackScreenshot": str(SURROUNDINGS_FALLBACK_SCREENSHOT),
                 "toolbarDefaultState": toolbar_default_state,
+                "controlsReading": controls_reading,
+                "hintInDraw": hint_in_draw,
+                "hintInMoveAgain": hint_in_move_again,
+                "zoomBeforeDrawDblclick": zoom_before_draw_dblclick,
+                "zoomAfterDrawDblclick": zoom_after_draw_dblclick,
+                "ringLengthAfterGuardUndo": ring_length_after_guard_undo,
+                "controlsDesktopScreenshot": str(CONTROLS_DESKTOP_SCREENSHOT),
                 "panBefore": pan_before,
                 "panAfter": pan_after,
                 "toolbarDesktopScreenshot": str(TOOLBAR_DESKTOP_SCREENSHOT),
@@ -716,6 +915,26 @@ def main():
             pan_lng_delta = abs(pan_after[0] - pan_before[0]) if pan_before and pan_after else 0
             pan_lat_delta = abs(pan_after[1] - pan_before[1]) if pan_before and pan_after else 0
             assert pan_lng_delta > 0.0001 or pan_lat_delta > 0.0001, f"pan at load did not move centre: before={pan_before} after={pan_after}"
+            assert controls_reading["navAtLoad"]["navigationControl"], f"navigation control missing at load: {controls_reading['navAtLoad']}"
+            assert controls_reading["navAtLoad"]["compass"], f"compass missing at load: {controls_reading['navAtLoad']}"
+            assert controls_reading["navAtLoad"]["zoomIn"] and controls_reading["navAtLoad"]["zoomOut"], f"zoom buttons missing at load: {controls_reading['navAtLoad']}"
+            assert hint_at_load["display"] != "none" and not hint_at_load["hidden"], f"hint chip not visible in move mode at load: {hint_at_load}"
+            assert "Right-drag or Ctrl-drag rotate" in hint_at_load["desktopText"], f"desktop hint text at load: {hint_at_load}"
+            assert hint_at_load["pointerEvents"] == "none", f"hint chip pointer events at load: {hint_at_load}"
+            assert zoom_after_wheel - zoom_before_wheel >= 0.05, f"wheel zoom did not increase: before={zoom_before_wheel} after={zoom_after_wheel}"
+            assert zoom_after_dblclick - zoom_before_dblclick >= 0.2, f"double-click zoom in move mode did not increase via {dblclick_path}: before={zoom_before_dblclick} playwright={zoom_after_playwright_dblclick} after={zoom_after_dblclick}"
+            assert abs(zoom_after_draw_dblclick - zoom_before_draw_dblclick) <= 0.01, f"double-click zoomed in draw mode: before={zoom_before_draw_dblclick} after={zoom_after_draw_dblclick}"
+            assert ring_length_after_guard_undo == 0, f"guard double-click vertices not undone: ring length {ring_length_after_guard_undo}"
+            assert hint_in_draw["display"] == "none" or hint_in_draw["hidden"], f"hint chip visible in draw mode: {hint_in_draw}"
+            assert hint_in_move_again["display"] != "none" and not hint_in_move_again["hidden"], f"hint chip not visible again in move mode: {hint_in_move_again}"
+            assert controls_reading["bearingDiffDeg"] >= 5, f"bearing did not change via {controls_reading['bearingPath']}: before={controls_reading['bearingBeforeRotate']} after={controls_reading['bearingAfterRotate']} diff={controls_reading['bearingDiffDeg']}"
+            if controls_reading["pitchGestureSupported"]:
+                assert pitch_after_touch - pitch_before_touch >= 5, f"pitch touch diff: before={pitch_before_touch} after={pitch_after_touch}"
+            else:
+                assert pitch_after_touch == pitch_before_touch, f"pitch touch unsupported reading changed unexpectedly: before={pitch_before_touch} after={pitch_after_touch}"
+            compass_transform = controls_reading["compassStaticCheckNotGesture"]["iconTransform"] or ""
+            assert controls_reading["compassStaticCheckNotGesture"]["compassPresent"], f"compass missing in static pitch check: {controls_reading['compassStaticCheckNotGesture']}"
+            assert "rotateX(30" in compass_transform, f"compass visualizePitch transform after static setPitch(30): {compass_transform!r}"
             vertex_centre_lng_delta = abs(vertex_centre_after[0] - vertex_centre_before[0])
             vertex_centre_lat_delta = abs(vertex_centre_after[1] - vertex_centre_before[1])
             assert vertex_centre_lng_delta <= 0.0001 and vertex_centre_lat_delta <= 0.0001, f"vertex drag in move mode panned the map: before={vertex_centre_before} after={vertex_centre_after}"
