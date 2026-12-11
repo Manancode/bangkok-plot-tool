@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { inset as jsInset } from "../src/envelope.mjs";
+import { inset as jsInset, ringSelfIntersects } from "../src/envelope.mjs";
 import { createEnvelopeKernel } from "../src/envelopeDispatch.mjs";
 import { createClipperInset } from "../src/clipper-envelope.mjs";
 import { ringAreaM2, toLocal, toLngLat } from "../src/geo.mjs";
@@ -133,7 +133,7 @@ test("S1 clockwise reversed and rotated shape 1 keep clipper area 461.901", () =
   closeTo(inset(rotated, MAIN, rotatedClasses, {}).areaM2, 461.901, TOL, "rotated shape1 area");
 });
 
-function fakeClipperModule({ throwOnInflate = false } = {}) {
+function fakeClipperModule({ throwOnInflate = false, throwOnDifference = false, throwMessage = "injected inset failure" } = {}) {
   const created = [];
   class FakePath {
     constructor(flat) {
@@ -173,10 +173,13 @@ function fakeClipperModule({ throwOnInflate = false } = {}) {
     MakePath64: (flat) => new FakePath(flat),
     Paths64: FakePaths,
     InflatePaths64: (paths) => {
-      if (throwOnInflate) throw new Error("injected inset failure");
+      if (throwOnInflate) throw new Error(throwMessage);
       return copyPaths(paths);
     },
-    Difference64: (current) => copyPaths(current),
+    Difference64: (current) => {
+      if (throwOnDifference) throw new Error("injected difference failure");
+      return copyPaths(current);
+    },
   };
   return { mod, created };
 }
@@ -190,6 +193,47 @@ test("S2 clipper inset deletes every created wasm object", () => {
   assert.ok(created.every((obj) => obj.deleted), `undeleted objects remain: ${created.filter((obj) => !obj.deleted).length} of ${created.length}`);
 });
 
+test("S5 ringSelfIntersects bowtie true square and triangle false", () => {
+  assert.equal(ringSelfIntersects([[0, 0], [10, 10], [10, 0], [0, 10]]), true);
+  assert.equal(ringSelfIntersects([[0, 0], [10, 0], [10, 10], [0, 10]]), false);
+  assert.equal(ringSelfIntersects([[0, 0], [10, 0], [5, 10]]), false);
+});
+
+test("S8 bad spec negative throws RangeError without fallback poison then valid uses clipper-wasm", async () => {
+  const fresh = createEnvelopeKernel();
+  await fresh.init();
+  assert.equal(fresh.isFallback(), false);
+  const badSpec = { frontM: -1, sideM: 3, rearM: 3 };
+  assert.throws(() => fresh.inset(SHAPE1, badSpec, SHAPE1_CLASSES, {}), RangeError);
+  assert.equal(fresh.isFallback(), false);
+  await assert.rejects(fresh.insetAsync(SHAPE1, badSpec, SHAPE1_CLASSES, {}), RangeError);
+  assert.equal(fresh.isFallback(), false);
+  const result = fresh.inset(SHAPE1, MAIN, SHAPE1_CLASSES, {});
+  assert.equal(result.kernel, "clipper-wasm");
+  assert.equal(fresh.isFallback(), false);
+});
+
+test("S8 NaN coordinate throws RangeError and does not poison fallback", async () => {
+  const fresh = createEnvelopeKernel();
+  await fresh.init();
+  const nanRing = [[0, 0], [10, 0], [10, Number.NaN], [0, 10]];
+  assert.throws(() => fresh.inset(nanRing, MAIN, ["front", "side", "rear", "side"], {}), RangeError);
+  assert.equal(fresh.isFallback(), false);
+  const result = fresh.inset(SHAPE1, MAIN, SHAPE1_CLASSES, {});
+  assert.equal(result.kernel, "clipper-wasm");
+});
+
+test("C3 throwing Difference64 still deletes segment capsule and current and propagates error", () => {
+  const { mod, created } = fakeClipperModule({ throwOnDifference: true });
+  const fakeInset = createClipperInset(mod);
+  assert.throws(
+    () => fakeInset([[0, 0], [10, 0], [10, 10], [0, 10]], { frontM: 1, sideM: 1, rearM: 1 }, ["front", "side", "rear", "side"], {}),
+    /injected difference failure/,
+  );
+  assert.ok(created.length > 0, "created objects tracked");
+  assert.ok(created.every((obj) => obj.deleted), `undeleted objects remain: ${created.filter((obj) => !obj.deleted).length} of ${created.length}`);
+});
+
 test("S12 runtime clipper throw falls back to JS kernel sticky", async () => {
   const { mod } = fakeClipperModule({ throwOnInflate: true });
   const fallback = createEnvelopeKernel({ loadClipperModule: async () => mod });
@@ -199,4 +243,17 @@ test("S12 runtime clipper throw falls back to JS kernel sticky", async () => {
   assert.equal(fallback.isFallback(), true);
   assert.equal(result.kernel, "js-distance");
   closeTo(result.areaM2, 462.0, TOL, "runtime throw fallback area");
+});
+
+test("S5 clipper work guard rejection sets sticky JS fallback", async () => {
+  const { mod } = fakeClipperModule({
+    throwOnInflate: true,
+    throwMessage: "clipper work guard: ring vertex count 10001 exceeds 10000",
+  });
+  const fallback = createEnvelopeKernel({ loadClipperModule: async () => mod });
+  await fallback.init();
+  const result = fallback.inset(SHAPE1, MAIN, SHAPE1_CLASSES, { stepM: 0.5 });
+  assert.equal(fallback.isFallback(), true);
+  assert.equal(result.kernel, "js-distance");
+  closeTo(result.areaM2, 462.0, TOL, "work guard fallback area");
 });

@@ -1,6 +1,7 @@
 import { getSampleSurroundings, getSurroundings } from "./context.mjs";
-import { evaluateDesignChecklist, generateDesigns } from "./designs.mjs";
+import { designLegendText, evaluateDesignChecklist, generateDesigns } from "./designs.mjs";
 import { envelopeKernel } from "./envelopeDispatch.mjs";
+import { ringSelfIntersects } from "./envelope.mjs";
 import { ringAreaM2, toLngLat, toLocal } from "./geo.mjs";
 import { nearestEdgeIndex, nearestVertexIndex } from "./hit.mjs";
 import { createScheduler } from "./scheduler.mjs";
@@ -104,6 +105,7 @@ let lastDesignOrigin = null;
 let view3dOn = false;
 let draw = null;
 let drawFeatureId = null;
+let suppressDrawDeleteSync = false;
 let activeDrawState = null;
 let activeDrawCtx = null;
 
@@ -279,7 +281,13 @@ function designEquationText(design, floorHeightM) {
   );
 }
 
-function updateDesigns(law, envelope, hasClosedPlot, frontCount) {
+const SELF_CROSSING_MESSAGE = "Plot outline crosses itself. Draw a simple outline that does not cross.";
+
+function ringCrossesItself(pts) {
+  return Array.isArray(pts) && pts.length >= 4 && ringSelfIntersects(pts);
+}
+
+function updateDesigns(law, envelope, hasClosedPlot, frontCount, options = {}) {
   const floorHeightM = Number.parseFloat(el("floor-height").value);
   const validFloorHeightM = Number.isFinite(floorHeightM) && floorHeightM > 0 ? floorHeightM : 3;
 
@@ -290,8 +298,11 @@ function updateDesigns(law, envelope, hasClosedPlot, frontCount) {
     el("design-b-equation").textContent = "No envelope yet";
     el("checklist-a").textContent = "";
     el("checklist-b").textContent = "";
+    const noFitsEarly = el("no-design-fits");
+    if (noFitsEarly) noFitsEarly.hidden = false;
     window.__designs = null;
     window.__designChecklists = { a: [], b: [] };
+    syncDesignButtons();
     return;
   }
 
@@ -304,7 +315,7 @@ function updateDesigns(law, envelope, hasClosedPlot, frontCount) {
     heightCapM,
     farMaxM2,
     floorHeightM: validFloorHeightM,
-  });
+  }, { preview: Boolean(options?.preview) });
   lastDesigns = designs;
   lastDesignOrigin = envelope.origin;
 
@@ -327,6 +338,14 @@ function updateDesigns(law, envelope, hasClosedPlot, frontCount) {
   renderRowsInto("checklist-b", rowsB);
   window.__designs = designs;
   window.__designChecklists = { a: rowsA, b: rowsB };
+  const noDesignFits = el("no-design-fits");
+  if (noDesignFits) {
+    noDesignFits.hidden = !(
+      (designs.designA.empty && designs.designB.empty)
+      || (designs.designA.floors === 0 && designs.designB.floors === 0)
+    );
+  }
+  syncDesignButtons();
 }
 
 function syncDesignButtons() {
@@ -334,9 +353,7 @@ function syncDesignButtons() {
   el("design-b-button").classList.toggle("active", selectedDesign === "b");
   const legend = el("design-legend");
   if (legend) {
-    legend.textContent = selectedDesign === "b"
-      ? "Showing Tower — inset 3 m. Slab full envelope is hidden."
-      : "Showing Slab — full envelope. Tower inset 3 m is hidden.";
+    legend.textContent = designLegendText(selectedDesign, lastDesigns);
   }
 }
 
@@ -378,6 +395,10 @@ function computeEnvelope(law, options = {}) {
   }
   const origin = centroidLngLat(ring);
   const localRing = toLocal(ring, origin);
+  if (ringCrossesItself(localRing)) {
+    setMessage(SELF_CROSSING_MESSAGE);
+    return { geojson: null, text: "No envelope yet", result: null, origin, plotAreaM2, envelopeAreaM2: 0, farSegments: [], envelopeSamplePoints: [] };
+  }
   const classes = edgeClasses.length === ring.length ? [...edgeClasses] : Array(ring.length).fill("side");
   const { farSegments } = frontSegmentsAndFar(localRing, classes, law);
   const heightMask = law.layers.height && farSegments.length > 0
@@ -767,7 +788,7 @@ function doRefresh(options = {}) {
     el("binding-cut").textContent = binding.text;
   }
   renderChecklist(law, envelope);
-  updateDesigns(law, envelope, hasClosedPlot, frontCount);
+  updateDesigns(law, envelope, hasClosedPlot, frontCount, { preview });
   updateSources();
 }
 
@@ -823,9 +844,11 @@ function drawFeatureRing(feature) {
 function syncRingFromDrawFeature(feature, completed) {
   let pts = drawFeatureRing(feature);
   if (!completed && pts.length > 0) pts = pts.slice(0, -1);
+  const crosses = ringCrossesItself(pts);
   ring = pts;
   edgeClasses = pts.map(() => "side");
-  closed = completed ? pts.length >= 3 : false;
+  closed = completed && pts.length >= 3 && !crosses;
+  if (crosses) setMessage(SELF_CROSSING_MESSAGE);
   if (feature?.id) drawFeatureId = feature.id;
   syncCentreVisibility();
   return pts;
@@ -838,16 +861,56 @@ function updateRotateGate() {
   else map.dragRotate.disable();
 }
 
+let doubleClickZoomSuppressUntil = 0;
+let doubleClickZoomGuardTimer = null;
+
+function ensureDoubleClickZoomGuard() {
+  if (doubleClickZoomGuardTimer !== null) return;
+  doubleClickZoomGuardTimer = window.setInterval(() => {
+    if (Date.now() >= doubleClickZoomSuppressUntil) {
+      window.clearInterval(doubleClickZoomGuardTimer);
+      doubleClickZoomGuardTimer = null;
+      if (toolMode === "move" && map?.doubleClickZoom) {
+        try { map.doubleClickZoom.enable(); } catch { }
+      }
+    } else if (toolMode === "move" && map?.doubleClickZoom) {
+      try { map.doubleClickZoom.disable(); } catch { }
+    }
+  }, 25);
+}
+
+function suppressDoubleClickZoomBriefly() {
+  doubleClickZoomSuppressUntil = Date.now() + 500;
+  if (map?.doubleClickZoom) {
+    try { map.doubleClickZoom.disable(); } catch { }
+  }
+  ensureDoubleClickZoomGuard();
+}
+
 function syncDrawModeForTool() {
   if (!draw || typeof draw.getMode !== "function") return;
   try {
     if (toolMode === "draw" && !closed) {
       if (draw.getMode() !== "draw_polygon") {
+        const resumeRing = ring.length > 0 ? ring.map((point) => [...point]) : null;
+        const savedClasses = [...edgeClasses];
         draw.deleteAll();
         drawFeatureId = null;
-        draw.changeMode("draw_polygon");
+        if (resumeRing) draw.changeMode("draw_polygon", { resumeRing });
+        else draw.changeMode("draw_polygon");
+        if (resumeRing) {
+          ring = resumeRing.map((point) => [...point]);
+          edgeClasses = savedClasses.length === ring.length ? savedClasses : ring.map(() => "side");
+          drawFeatureId = activeDrawState?.polygon?.id ?? drawFeatureId;
+        }
       }
     } else if (draw.getMode() !== "static") {
+      if (draw.getMode() === "draw_polygon" && !closed && drawFeatureId) {
+        suppressDrawDeleteSync = true;
+        try { draw.delete(drawFeatureId); } catch { }
+        suppressDrawDeleteSync = false;
+        drawFeatureId = null;
+      }
       draw.changeMode("static");
     }
   } catch {
@@ -869,7 +932,7 @@ function addCentreVertex() {
   try { activeDrawCtx?.doRender?.(state.polygon.id); } catch { }
   const feature = typeof draw.get === "function" ? draw.get(state.polygon.id) : draw.getAll().features[0];
   if (feature) syncRingFromDrawFeature(feature, false);
-  setMessage("");
+  setMessage(ringCrossesItself(ring) ? SELF_CROSSING_MESSAGE : "");
   updateCheapReadouts();
   schedulePreviewRefresh();
 }
@@ -883,6 +946,10 @@ function tryClose() {
       setMessage("Need at least 3 vertices to close the plot.");
       return false;
     }
+    if (ringCrossesItself(pts)) {
+      setMessage(SELF_CROSSING_MESSAGE);
+      return false;
+    }
     draw.changeMode("simple_select", { featureIds: [feature.id] });
     return closed;
   }
@@ -890,7 +957,12 @@ function tryClose() {
     setMessage("Need at least 3 vertices to close the plot.");
     return false;
   }
+  if (ringCrossesItself(ring)) {
+    setMessage(SELF_CROSSING_MESSAGE);
+    return false;
+  }
   closed = true;
+  suppressDoubleClickZoomBriefly();
   setMessage("Plot closed. Mark frontage or rear edges, or drag a vertex.");
   if (toolMode === "draw") setTool("move");
   else if (map) map.dragPan.enable();
@@ -941,6 +1013,7 @@ function undoLast() {
       while (edgeClasses.length < ring.length) edgeClasses.push("side");
       edgeClasses = edgeClasses.slice(0, ring.length);
     }
+    if (ring.length < 3) closed = false;
   } else {
     ring.pop();
     if (edgeClasses.length > 0) edgeClasses.pop();
@@ -952,6 +1025,7 @@ function undoLast() {
   }
   updateCheapReadouts();
   scheduleSettledRefresh();
+  syncDrawModeForTool();
   syncCentreVisibility();
   if (wasClosed && closed && ring.length >= 3) void requestSurroundingsForPlot();
 }
@@ -982,12 +1056,15 @@ function setTool(nextTool) {
   if (hint) hint.hidden = toolMode !== "move";
   syncCentreVisibility();
   if (map) {
-    if (toolMode === "move") map.doubleClickZoom.enable();
-    else map.doubleClickZoom.disable();
     if (toolMode === "draw" && !closed) map.dragPan.disable();
     else if (draggingVertex < 0) map.dragPan.enable();
     updateRotateGate();
     syncDrawModeForTool();
+    if (toolMode === "move" && Date.now() >= doubleClickZoomSuppressUntil) map.doubleClickZoom.enable();
+    else {
+      map.doubleClickZoom.disable();
+      if (toolMode === "move") ensureDoubleClickZoomGuard();
+    }
     try {
       const canvas = typeof map.getCanvas === "function" ? map.getCanvas() : null;
       if (canvas) {
@@ -1040,7 +1117,7 @@ function handleMapClick(event) {
   }
   const feature = draw.getAll().features[0];
   if (feature) syncRingFromDrawFeature(feature, false);
-  setMessage("");
+  setMessage(ringCrossesItself(ring) ? SELF_CROSSING_MESSAGE : "");
   updateCheapReadouts();
   schedulePreviewRefresh();
 }
@@ -1203,6 +1280,12 @@ function createDrawModes(MapboxDrawCtor) {
       const state = base.draw_polygon.onSetup.call(this, opts);
       activeDrawState = state;
       activeDrawCtx = this;
+      if (Array.isArray(opts?.resumeRing) && opts.resumeRing.length > 0) {
+        const resumed = opts.resumeRing.map((point) => [Number(point[0]), Number(point[1])]);
+        state.polygon.setCoordinates([[...resumed, resumed[resumed.length - 1]]]);
+        state.currentVertexPosition = resumed.length;
+        try { this.doRender?.(state.polygon.id); } catch { }
+      }
       return state;
     },
     onStop(state) {
@@ -1278,6 +1361,16 @@ function setupDrawControl() {
       const feature = event.features?.[0];
       if (!feature) return;
       syncRingFromDrawFeature(feature, true);
+      if (!closed) {
+        try { draw.deleteAll(); } catch { }
+        drawFeatureId = null;
+        syncDrawModeForTool();
+        syncCentreVisibility();
+        updateCheapReadouts();
+        scheduleSettledRefresh();
+        return;
+      }
+      suppressDoubleClickZoomBriefly();
       setMessage("Plot closed. Mark frontage or rear edges, or drag a vertex.");
       try { draw.deleteAll(); } catch { }
       drawFeatureId = null;
@@ -1296,6 +1389,7 @@ function setupDrawControl() {
       scheduleSettledRefresh();
     });
     map.on("draw.delete", () => {
+      if (suppressDrawDeleteSync) { suppressDrawDeleteSync = false; return; }
       ring = [];
       edgeClasses = [];
       closed = false;

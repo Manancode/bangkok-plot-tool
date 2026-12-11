@@ -55,7 +55,7 @@ Toolbar icons are inline SVG path copies from npm package lucide-static version 
 Package manifest fetched from https://cdn.jsdelivr.net/npm/lucide-static@1.90.0/package.json
 reports license ISC.
 Icon files fetched from https://cdn.jsdelivr.net/npm/lucide-static@1.90.0/icons/<name>.svg
-with names used: move, pen-tool, check, undo-2, box, flag, milestone, crosshair.
+with names used: move, pen-tool, check, undo-2, box, flag, milestone, crosshair, menu.
 Attribution per icon used, from the Lucide license file at
 https://cdn.jsdelivr.net/npm/lucide-static@1.90.0/LICENSE
 Copyright (c) 2026 Lucide Icons and Contributors

@@ -68,7 +68,7 @@ function segmentsIntersect(a, b, c, d) {
   return false;
 }
 
-function ringSelfIntersects(ring) {
+export function ringSelfIntersects(ring) {
   const n = ring.length;
   if (n < 4) return false;
   for (let i = 0; i < n; i++) {

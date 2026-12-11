@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Step 5 surroundings</title>
+<title>Bangkok Plot Envelope Tool</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/maplibre-gl@4.7.1/dist/maplibre-gl.css">
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-draw@1.5.0/dist/mapbox-gl-draw.css">
@@ -16,8 +16,8 @@
   #panel h2 { font-size: 13px; font-weight: 600; margin: 14px 0 6px; }
   #panel p { font-size: 12px; line-height: 1.35; margin: 5px 0; }
   #map { position: fixed; inset: 0; width: 100vw; height: 100dvh; min-width: 0; z-index: 0; }
-  #toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 6px; background: #f7f7f2; border-radius: 16px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
-  #toolbar button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex-shrink: 0; padding: 0; display: grid; place-items: center; border: 1px solid #bbb; border-radius: 12px; background: #fff; color: #1c1c1c; }
+  #toolbar { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; flex-wrap: nowrap; max-width: calc(100vw - 24px); overflow-x: auto; box-sizing: border-box; gap: 6px; background: #f7f7f2; border-radius: 16px; padding: 6px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); }
+  #toolbar button { width: 44px; height: 44px; min-width: 44px; min-height: 44px; flex: 0 0 auto; padding: 0; display: grid; place-items: center; border: 1px solid #bbb; border-radius: 12px; background: #fff; color: #1c1c1c; }
   #toolbar button.active { outline: 2px solid #1c1c1c; background: #1c1c1c; color: #fff; }
   #toolbar svg { width: 20px; height: 20px; flex-shrink: 0; }
   #toolbar button[hidden] { display: none; }
@@ -87,7 +87,7 @@
 <script src="https://cdn.jsdelivr.net/npm/@mapbox/mapbox-gl-draw@1.5.0/dist/mapbox-gl-draw.js"></script>
 </head>
 <body>
-<button id="panel-toggle" type="button" aria-label="Toggle panel" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+<button id="panel-toggle" type="button" aria-label="Toggle panel" aria-expanded="true"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 5h16"/><path d="M4 12h16"/><path d="M4 19h16"/></svg></button>
 <div id="toolbar" role="toolbar" aria-label="Map tools">
   <button id="tool-move" type="button" class="active" aria-label="Move (pan map)" title="Move (pan map)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg><span class="toolbar-label">Move</span></button>
   <button id="tool-draw" type="button" aria-label="Draw plot" title="Draw plot" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 13-.654-4.736a4 4 0 0 0-2.756-3.266l-9.163-2.9a2 2 0 0 0-2.017.493l-.82.819a2 2 0 0 0-.492 2.017l2.9 9.163a4 4 0 0 0 3.266 2.756L13 18"/><path d="M18.648 12.352a1.205 1.205 0 0 1 1.704 0l1.296 1.296a1.205 1.205 0 0 1 0 1.704l-6.296 6.296a1.205 1.205 0 0 1-1.704 0l-1.296-1.296a1.205 1.205 0 0 1 0-1.704z"/><path d="m3 3 6.586 6.586"/><circle cx="11" cy="11" r="2"/></svg><span class="toolbar-label">Draw</span></button>
@@ -148,6 +148,7 @@
       <button id="design-b-button" type="button">Design B tower</button>
     </div>
     <p id="design-legend" class="note">Showing Slab — full envelope. Tower inset 3 m is hidden.</p>
+    <p id="no-design-fits" class="design-equation" hidden>No design fits yet. Draw a plot, mark frontage, or widen the envelope.</p>
     <p id="design-a-equation" class="design-equation">No envelope yet</p>
     <p id="design-b-equation" class="design-equation">No envelope yet</p>
     <h2>Design A checklist</h2>
@@ -163,6 +164,8 @@
   <p class="note">FAR bonus excluded in this step.</p>
   <p class="note">Note: MR55 largest floor denominator conflict is unresolved in this step.</p>
   <p class="note">Sample fallback renders on load and whenever live OpenStreetMap fetch fails. Live fetch covers building ways only. Multipolygon relation buildings are omitted.</p>
+  <p class="note">Gate check uses road width as a right-of-way proxy. Transit distance is not measured.</p>
+  <p class="note">OSR permeable: half the required open area must be permeable soil. Layout of that soil is not verified.</p>
 
   <details id="timing-details"><summary>Kernel timing (browser)</summary>
   <table id="timing-table">

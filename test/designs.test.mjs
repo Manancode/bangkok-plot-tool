@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { evaluateDesignChecklist, generateDesigns } from "../src/designs.mjs";
+import { designLegendText, evaluateDesignChecklist, generateDesigns, isValidHoledShrinkCandidate } from "../src/designs.mjs";
 import { inset } from "../src/envelope.mjs";
 
 const TOL = 0.001;
@@ -338,4 +338,88 @@ test("S5 distinct plates plot 1225 envelope 30 by 40 heightCap 15 FARcap 4900 De
   closeTo(designB.plateM2, 816, TOL, "S5 design B plate");
   assert.equal(designB.floors, 5);
   assert.ok(designA.plateM2 !== designB.plateM2, "design plates coincide");
+});
+
+test("S7 preview mode returns unshrunk A and B plates even when full mode shrinks", () => {
+  const input = {
+    plotAreaM2: 1000,
+    envelopePolygonsLocal: [{ exterior: rectRing(30, 30), holes: [] }],
+    heightCapM: 100,
+    farMaxM2: 4000,
+    floorHeightM: 3,
+  };
+  const full = generateDesigns(input);
+  assert.ok(full.designA.plateM2 < 900, `full design A plate ${full.designA.plateM2}`);
+  const preview = generateDesigns(input, { preview: true });
+  closeTo(preview.designA.plateM2, 900, TOL, "preview design A plate");
+  closeTo(preview.designB.plateM2, 900, TOL, "preview design B plate");
+});
+
+test("S6 holed shrink synthetic exterior 30 by 30 hole 2 by 2 at offset 14 shrinks A to scaled exterior with hole unchanged and both open rows pass", () => {
+  const hole = [[[14, 14], [16, 14], [16, 16], [14, 16]]];
+  const { designA, designB } = generateDesigns({
+    plotAreaM2: 900,
+    envelopePolygonsLocal: [{ exterior: rectRing(30, 30), holes: hole }],
+    heightCapM: 100,
+    farMaxM2: 4000,
+    floorHeightM: 3,
+  });
+  closeTo(designB.plateM2, 896, TOL, "holed synthetic design B plate");
+  assert.ok(designA.plateM2 < 896, `design A plate ${designA.plateM2}`);
+  closeTo(designA.plateM2, 572, TOL, "holed synthetic design A plate");
+  assert.deepEqual(designA.footprintPolygon.holes, hole);
+  const boundsA = ringBounds(designA.footprintPolygon.exterior);
+  closeTo(boundsA.minX, 3, TOL, "design A minX");
+  closeTo(boundsA.maxX, 27, TOL, "design A maxX");
+  const rows = evaluateDesignChecklist(designA, {
+    plotAreaM2: 900,
+    farMaxM2: 4000,
+    roadWidthM: 15,
+    heightCapM: 100,
+    frontDistanceM: 3,
+    sideDistanceM: 3,
+    frontLayerOn: true,
+    sideLayerOn: true,
+  });
+  const byId = Object.fromEntries(rows.map((row) => [row.id, row]));
+  assert.equal(byId.osr.status, "pass");
+  assert.equal(byId["bangkok-open-space"].status, "pass");
+  const legendB = designLegendText("b", { designA, designB });
+  assert.ok(legendB.includes("Tower inset unavailable for holed envelope"), legendB);
+  assert.ok(legendB.includes("un-inset envelope"), legendB);
+});
+
+test("S7 holed shrink validator accepts scaled rect and rejects crossing triangle", () => {
+  const original = {
+    exterior: rectRing(30, 30),
+    holes: [[[14, 14], [16, 14], [16, 16], [14, 16]]],
+  };
+  assert.equal(isValidHoledShrinkCandidate([[3, 3], [27, 3], [27, 27], [3, 27]], original), true);
+  assert.equal(isValidHoledShrinkCandidate([[0, 20], [20, 13], [2, 2]], original), false);
+});
+
+test("S6 legend helper holed identical B says tower inset unavailable, non-holed B says inset 3 m", () => {
+  const holed = generateDesigns({
+    plotAreaM2: 900,
+    envelopePolygonsLocal: [{
+      exterior: rectRing(30, 30),
+      holes: [[[3, 3], [27, 3], [27, 27], [3, 27]]],
+    }],
+    heightCapM: 30,
+    farMaxM2: 3600,
+    floorHeightM: 3,
+  });
+  assert.ok(
+    designLegendText("b", holed).includes("Tower inset unavailable for holed envelope"),
+    designLegendText("b", holed),
+  );
+  const plain = generateDesigns({
+    plotAreaM2: 1000,
+    envelopePolygonsLocal: [{ exterior: rectRing(30, 20), holes: [] }],
+    heightCapM: 30,
+    farMaxM2: 4000,
+    floorHeightM: 3,
+  });
+  assert.ok(designLegendText("b", plain).includes("Tower — inset 3 m"), designLegendText("b", plain));
+  assert.ok(designLegendText("a", plain).includes("Slab — full envelope"), designLegendText("a", plain));
 });

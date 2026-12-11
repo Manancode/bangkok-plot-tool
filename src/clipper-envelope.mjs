@@ -124,18 +124,23 @@ export function createClipperInset(mod) {
   function subtractCapsule(current, a, b, distanceM) {
     if (!(distanceM > 0)) return current;
     const segment = toPaths([[a, b]]);
-    const capsule = InflatePaths64(
-      segment,
-      Math.round(distanceM * CLIPPER_SCALE),
-      JoinType.Round,
-      EndType.Round,
-      2,
-      CLIPPER_ARC_TOLERANCE_UNITS,
-    );
-    const result = Difference64(current, capsule, FillRule.NonZero);
-    deletePathsContents(segment);
-    deletePathsContents(capsule);
-    deletePathsContents(current);
+    let capsule = null;
+    let result = null;
+    try {
+      capsule = InflatePaths64(
+        segment,
+        Math.round(distanceM * CLIPPER_SCALE),
+        JoinType.Round,
+        EndType.Round,
+        2,
+        CLIPPER_ARC_TOLERANCE_UNITS,
+      );
+      result = Difference64(current, capsule, FillRule.NonZero);
+    } finally {
+      deletePathsContents(segment);
+      if (capsule) deletePathsContents(capsule);
+      deletePathsContents(current);
+    }
     return result;
   }
 

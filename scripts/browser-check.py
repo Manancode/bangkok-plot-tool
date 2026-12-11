@@ -34,6 +34,12 @@ POINTS_FALLBACK = [
     [100.5656, 13.7576],
     [100.565, 13.7586],
 ]
+BOWTIE_POINTS = [
+    [100.5644, 13.7556],
+    [100.5656, 13.7566],
+    [100.5656, 13.7556],
+    [100.5644, 13.7566],
+]
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -910,6 +916,117 @@ def main():
             }
             page.screenshot(path=str(SURROUNDINGS_FALLBACK_SCREENSHOT))
 
+            def reload_ready():
+                page.reload(wait_until="domcontentloaded", timeout=30000)
+                page.wait_for_function("window.__shellReady === true", timeout=30000)
+                page.wait_for_function(
+                    "Array.isArray(window.__timingRows) && window.__timingRows.length === 3",
+                    timeout=30000,
+                )
+                try:
+                    page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=15000)
+                except PlaywrightTimeoutError:
+                    pass
+
+            def project_points(coords):
+                return page.evaluate(
+                    """(pts) => {
+                      const map = window.__shellMap;
+                      const rect = document.getElementById('map').getBoundingClientRect();
+                      return pts.map((p) => {
+                        const s = map.project(p);
+                        return [s.x + rect.left, s.y + rect.top];
+                      });
+                    }""",
+                    coords,
+                )
+
+            def shell_reading():
+                state = page.evaluate("window.__shellState()")
+                return {"ringLen": len(state.get("ring") or []), "closed": state.get("closed"), "mode": state.get("toolMode")}
+
+            reload_ready()
+            no_design_fits_at_load = page.evaluate(
+                """() => ({
+                  text: document.getElementById('no-design-fits') ? document.getElementById('no-design-fits').textContent : '',
+                  hidden: document.getElementById('no-design-fits') ? document.getElementById('no-design-fits').hidden : null,
+                })"""
+            )
+
+            s4_points = project_points(POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in s4_points[:2]:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            page.locator("#tool-move").click()
+            page.wait_for_timeout(300)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            page.mouse.click(s4_points[2][0], s4_points[2][1])
+            page.wait_for_timeout(300)
+            page.locator("#toolbar-close").click()
+            page.wait_for_timeout(600)
+            s4_reading = shell_reading()
+
+            page.locator("#toolbar-undo").click()
+            page.wait_for_timeout(400)
+            s3_after_undo = shell_reading()
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            s3_centre = page.evaluate(
+                """() => ({
+                  centreHidden: document.getElementById('centre-point').hidden,
+                  crosshairHidden: document.getElementById('centre-crosshair').hidden,
+                  closed: window.__shellState().closed,
+                  ringLen: window.__shellState().ring.length,
+                })"""
+            )
+
+            reload_ready()
+            s2_points = project_points(POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in s2_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            s2_zoom_before_close = page.evaluate("window.__shellMap.getZoom()")
+            page.mouse.dblclick(640, 300)
+            page.wait_for_timeout(250)
+            s2_enabled_after_close = page.evaluate("window.__shellMap.doubleClickZoom.isEnabled()")
+            s2_zoom_after_close = page.evaluate("window.__shellMap.getZoom()")
+            s2_closed_state = shell_reading()
+            page.wait_for_timeout(700)
+            s2_zoom_before_fresh = page.evaluate("window.__shellMap.getZoom()")
+            page.mouse.dblclick(640, 400)
+            page.wait_for_timeout(900)
+            s2_zoom_after_fresh = page.evaluate("window.__shellMap.getZoom()")
+            s2_reading = {
+                "zoomBeforeClose": s2_zoom_before_close,
+                "zoomAfterClose": s2_zoom_after_close,
+                "enabledAfterClose": s2_enabled_after_close,
+                "closed": s2_closed_state.get("closed"),
+                "zoomBeforeFresh": s2_zoom_before_fresh,
+                "zoomAfterFresh": s2_zoom_after_fresh,
+            }
+
+            reload_ready()
+            bowtie_points = project_points(BOWTIE_POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in bowtie_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            page.locator("#toolbar-close").click()
+            page.wait_for_timeout(700)
+            s5_state = shell_reading()
+            s5_reading = {
+                "closed": s5_state.get("closed"),
+                "ringLen": s5_state.get("ringLen"),
+                "message": page.evaluate("document.getElementById('message').textContent"),
+                "envelope": page.evaluate("document.getElementById('envelope-area').textContent"),
+            }
+
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(500)
             page.screenshot(path=str(TOOLBAR_MOBILE_OPEN_SCREENSHOT))
@@ -1010,6 +1127,12 @@ def main():
                 "envelopeAfterCloseText": envelope_after_close_text,
                 "missTapReading": miss_tap_reading,
                 "vertexDragReading": vertex_drag_reading,
+                "noDesignFitsAtLoad": no_design_fits_at_load,
+                "s4Reading": s4_reading,
+                "s3AfterUndo": s3_after_undo,
+                "s3Centre": s3_centre,
+                "s2Reading": s2_reading,
+                "s5Reading": s5_reading,
             }
             print(json.dumps(summary))
 
@@ -1152,6 +1275,18 @@ def main():
             assert "Frontage marked:" in fallback_state_message and "edge(s)" in fallback_state_message, f"fallback panel state message {fallback_state_message}"
             fallback_console_errors = console_errors[len(console_errors_before_fallback):]
             assert all("ERR_FAILED" in text for text in fallback_console_errors), f"unexpected console errors in fallback phase: {fallback_console_errors}"
+            assert "No design fits yet. Draw a plot, mark frontage, or widen the envelope." in no_design_fits_at_load["text"], f"no-design-fits text at load: {no_design_fits_at_load}"
+            assert no_design_fits_at_load["hidden"] is False, f"no-design-fits not shown at load: {no_design_fits_at_load}"
+            assert s4_reading["ringLen"] == 3 and s4_reading["closed"] is True, f"S4 mid-draw tool switch round trip did not close with all points: {s4_reading}"
+            assert s3_after_undo["closed"] is False and s3_after_undo["ringLen"] == 2, f"S3 undo from closed left phantom closed state: {s3_after_undo}"
+            assert s3_centre["centreHidden"] is False and s3_centre["crosshairHidden"] is False, f"S3 centre controls not visible again in draw tool: {s3_centre}"
+            assert abs(s2_reading["zoomAfterClose"] - s2_reading["zoomBeforeClose"]) <= 0.01, f"S2 closing double-click zoomed the map: {s2_reading}"
+            assert s2_reading["enabledAfterClose"] is False, f"S2 double-click zoom not suppressed right after close: {s2_reading}"
+            assert s2_reading["closed"] is True, f"S2 closing double-click did not close plot: {s2_reading}"
+            assert s2_reading["zoomAfterFresh"] - s2_reading["zoomBeforeFresh"] >= 0.2, f"S2 fresh double-click zoom in move mode did not increase after guard expiry: {s2_reading}"
+            assert "Plot outline crosses itself." in s5_reading["message"], f"S5 bowtie message missing: {s5_reading}"
+            assert s5_reading["closed"] is False, f"S5 bowtie marked closed: {s5_reading}"
+            assert "No envelope yet" in s5_reading["envelope"], f"S5 bowtie envelope readout not empty: {s5_reading}"
     finally:
         server.shutdown()
         server.server_close()

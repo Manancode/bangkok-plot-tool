@@ -20,6 +20,7 @@ SCREENSHOT_390_OPEN = WORKSPACE_DIR / "toolbar-mobile-open.png"
 SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
 DRAW_CLIP_390_SCREENSHOT = WORKSPACE_DIR / "draw-clip-390.png"
 DRAW_CLIP_768_SCREENSHOT = WORKSPACE_DIR / "draw-clip-768.png"
+SCREENSHOT_320 = WORKSPACE_DIR / "responsive-320.png"
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -64,6 +65,7 @@ def measure(page, screenshot, console_errors, viewport):
     panel_box = page.locator("#panel").bounding_box()
     canvas_box = page.locator("#map canvas").first.bounding_box()
     toolbar_box = page.locator("#toolbar").bounding_box()
+    centre_box = page.locator("#centre-point").bounding_box()
     toggle = page.evaluate(
         """() => ({
           ariaExpanded: document.getElementById('panel-toggle').getAttribute('aria-expanded'),
@@ -90,6 +92,7 @@ def measure(page, screenshot, console_errors, viewport):
         "panelBox": panel_box,
         "canvasBox": canvas_box,
         "toolbarBox": toolbar_box,
+        "centrePointBox": centre_box,
         "toggleAriaExpanded": toggle["ariaExpanded"],
         "panelDisplay": toggle["panelDisplay"],
         "panelVisible": panel_box is not None and toggle["panelDisplay"] != "none",
@@ -154,6 +157,12 @@ def main():
             page.locator("#tool-draw").click()
             page.wait_for_timeout(350)
             results["390x844-draw"] = measure(page, WORKSPACE_DIR / "responsive-390-draw.png", errors, {"width": 390, "height": 844})
+            page.close()
+
+            page, errors = load_page(browser, port, 320, 700)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(350)
+            results["320x700-draw"] = measure(page, SCREENSHOT_320, errors, {"width": 320, "height": 700})
             page.close()
 
             page, errors = load_page(browser, port, 768, 1024)
@@ -238,6 +247,27 @@ def main():
         failures.append(f"390 draw centre mobile label not shown {draw_entry.get('centreLabelDisplay')}")
     if draw_entry.get("drawMode") != "draw_polygon":
         failures.append(f"390 draw mode not draw_polygon {draw_entry}")
+    draw390_box = draw_entry.get("toolbarBox")
+    if not draw390_box:
+        failures.append(f"390 draw toolbar box missing {draw_entry}")
+    elif (draw390_box.get("x") or 0) < -0.5 or (draw390_box.get("x") or 0) + (draw390_box.get("width") or 0) > 390.5:
+        failures.append(f"390 draw toolbar box outside viewport {draw390_box}")
+    draw320 = results.get("320x700-draw", {})
+    draw320_box = draw320.get("toolbarBox")
+    if not draw320_box:
+        failures.append(f"320 draw toolbar box missing {draw320}")
+    elif (draw320_box.get("x") or 0) < -0.5 or (draw320_box.get("x") or 0) + (draw320_box.get("width") or 0) > 320.5:
+        failures.append(f"320 draw toolbar box outside viewport {draw320_box}")
+    for label, entry, width in (("390 draw", draw_entry, 390), ("320 draw", draw320, 320)):
+        centre_box = entry.get("centrePointBox")
+        if not centre_box:
+            failures.append(f"{label} centre-point box missing {entry}")
+        elif (centre_box.get("x") or 0) < -0.5 or (centre_box.get("x") or 0) + (centre_box.get("width") or 0) > width + 0.5:
+            failures.append(f"{label} centre-point box outside viewport {centre_box}")
+    if draw320.get("centrePointHidden") is not False or draw320.get("centrePointDisplay") == "none":
+        failures.append(f"320 draw centre-point not visible {draw320}")
+    if draw320.get("drawMode") != "draw_polygon":
+        failures.append(f"320 draw mode not draw_polygon {draw320}")
     for key in ("390x844-initial-closed", "390x844-open"):
         entry = results.get(key, {})
         if entry.get("toolbarLabelDisplay") != "block":

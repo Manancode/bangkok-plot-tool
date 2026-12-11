@@ -4,7 +4,7 @@ This tool draws a building envelope for a Bangkok plot in residential zone ย.5
 
 ## Live demo
 
-Live demo URL: https://manancode.github.io/bangkok-zone-y5-envelope-tool/
+Live demo URL: https://manancode.github.io/bangkok-plot-tool/
 
 No screenshots are committed in this repository. The live demo above is the visual reference.
 
@@ -12,7 +12,7 @@ No screenshots are committed in this repository. The live demo above is the visu
 
 Serve this directory with any static file server. Open `index.html` in a browser.
 
-Run the node tests with `npm test`. Expect 45 tests passing.
+Run the node tests with `npm test`. Expect 70 tests passing.
 
 Run the local browser check with `npm run check`. The check starts a local static server. It drives the page in headless Chrome through Playwright. It draws a plot, marks frontage, changes road width and toggles, reads the checklists and design equations, and tests live surroundings plus the sample fallback by aborting Overpass requests. It prints one JSON line and writes local screenshots such as `surroundings-live.png` into this directory. Those screenshots match the `*.png` rule in `.gitignore`, so they stay out of git.
 
@@ -56,6 +56,8 @@ A panel note states that the MR55 largest floor denominator conflict is unresolv
 `src/context.mjs` owns surroundings data. It builds the Overpass query, converts building ways to features, and returns live data or the sample fallback.
 
 `src/envelope.mjs` is the pure geometry kernel. It insets a plot ring by front, side, and rear distances and returns polygon area and validity.
+
+`src/clipper-envelope.mjs` runs the vendored Clipper2 kernel. Its arc tolerance is 10 units at scale 1000, which equals 1 cm.
 
 `src/geo.mjs` converts between longitude latitude and local metres. Local x is east and local y is north.
 

@@ -81,6 +81,139 @@ function hasHoles(polygon) {
   return (polygon?.holes ?? []).some((hole) => Array.isArray(hole) && hole.length >= 3);
 }
 
+function pointInPolygon(x, y, pts) {
+  let inside = false;
+  for (let i = 0; i < pts.length; i++) {
+    const [x1, y1] = pts[i];
+    const [x2, y2] = pts[(i + 1) % pts.length];
+    if ((y1 > y) !== (y2 > y)) {
+      const xAtY = x1 + ((y - y1) * (x2 - x1)) / (y2 - y1);
+      if (x < xAtY) inside = !inside;
+    }
+  }
+  return inside;
+}
+
+function pointOnRingEdge([x, y], ring) {
+  for (let i = 0; i < ring.length; i++) {
+    const [ax, ay] = ring[i];
+    const [bx, by] = ring[(i + 1) % ring.length];
+    const dx = bx - ax;
+    const dy = by - ay;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 <= 1e-18 ? 0 : Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / len2));
+    if (Math.hypot(x - (ax + t * dx), y - (ay + t * dy)) <= 1e-9) return true;
+  }
+  return false;
+}
+
+function strictlyInsideRing(point, ring) {
+  return pointInPolygon(point[0], point[1], ring) && !pointOnRingEdge(point, ring);
+}
+
+function strictlyOutsideRing(point, ring) {
+  return !pointInPolygon(point[0], point[1], ring) && !pointOnRingEdge(point, ring);
+}
+
+function ringPointsAndMidpoints(ring) {
+  const points = [];
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    points.push([Number(a[0]), Number(a[1])]);
+    points.push([(Number(a[0]) + Number(b[0])) / 2, (Number(a[1]) + Number(b[1])) / 2]);
+  }
+  return points;
+}
+
+function polygonCentroid(ring) {
+  let crossSum = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [x1, y1] = ring[i];
+    const [x2, y2] = ring[(i + 1) % ring.length];
+    const cross = x1 * y2 - x2 * y1;
+    crossSum += cross;
+    cx += (x1 + x2) * cross;
+    cy += (y1 + y2) * cross;
+  }
+  const area6 = 3 * crossSum;
+  if (Math.abs(area6) <= 1e-12) {
+    const avgX = ring.reduce((sum, p) => sum + Number(p[0]), 0) / ring.length;
+    const avgY = ring.reduce((sum, p) => sum + Number(p[1]), 0) / ring.length;
+    return [avgX, avgY];
+  }
+  return [cx / area6, cy / area6];
+}
+
+function cross2(o, a, b) {
+  return (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+}
+
+function segmentsStrictlyCross(a, b, c, d) {
+  const d1 = cross2(c, d, a);
+  const d2 = cross2(c, d, b);
+  const d3 = cross2(a, b, c);
+  const d4 = cross2(a, b, d);
+  const signs1 = (d1 > 1e-12 && d2 < -1e-12) || (d1 < -1e-12 && d2 > 1e-12);
+  const signs2 = (d3 > 1e-12 && d4 < -1e-12) || (d3 < -1e-12 && d4 > 1e-12);
+  return signs1 && signs2;
+}
+
+function ringSegments(ring) {
+  const segments = [];
+  for (let i = 0; i < ring.length; i++) {
+    segments.push([ring[i], ring[(i + 1) % ring.length]]);
+  }
+  return segments;
+}
+
+export function isValidHoledShrinkCandidate(scaledExterior, original) {
+  for (const point of ringPointsAndMidpoints(scaledExterior)) {
+    if (!strictlyInsideRing(point, original.exterior)) return false;
+    for (const hole of original.holes ?? []) {
+      if (Array.isArray(hole) && hole.length >= 3 && !strictlyOutsideRing(point, hole)) return false;
+    }
+  }
+  for (const hole of original.holes ?? []) {
+    if (!Array.isArray(hole) || hole.length < 3) continue;
+    for (const point of ringPointsAndMidpoints(hole)) {
+      if (!strictlyInsideRing(point, scaledExterior)) return false;
+    }
+  }
+  const originalSegments = [
+    ...ringSegments(original.exterior),
+    ...(original.holes ?? []).filter((hole) => Array.isArray(hole) && hole.length >= 3).flatMap((hole) => ringSegments(hole)),
+  ];
+  const candidateSegments = [
+    ...ringSegments(scaledExterior),
+    ...(original.holes ?? []).filter((hole) => Array.isArray(hole) && hole.length >= 3).flatMap((hole) => ringSegments(hole)),
+  ];
+  for (const [a, b] of candidateSegments) {
+    for (const [c, d] of originalSegments) {
+      if (segmentsStrictlyCross(a, b, c, d)) return false;
+    }
+  }
+  return true;
+}
+
+export function designLegendText(selectedDesign, designs) {
+  const designA = designs?.designA ?? null;
+  const designB = designs?.designB ?? null;
+  const aPolygon = designA?.footprintPolygon ?? null;
+  const bPolygon = designB?.footprintPolygon ?? null;
+  const identical = Boolean(aPolygon && bPolygon && JSON.stringify(aPolygon) === JSON.stringify(bPolygon));
+  if (selectedDesign === "b" && hasHoles(bPolygon)) {
+    return identical
+      ? "Showing Tower — Tower inset unavailable for holed envelope. Tower footprint is the same as the slab."
+      : "Showing Tower — Tower inset unavailable for holed envelope. Tower footprint is the un-inset envelope.";
+  }
+  return selectedDesign === "b"
+    ? "Showing Tower — inset 3 m. Slab full envelope is hidden."
+    : "Showing Slab — full envelope. Tower inset 3 m is hidden.";
+}
+
 function makeDesign(id, label, footprintPolygon, input) {
   const footprint = clonePolygon(footprintPolygon);
   const { plateM2, floors, totalFloorAreaM2, heightM } = designNumbers(
@@ -101,13 +234,16 @@ function makeDesign(id, label, footprintPolygon, input) {
   };
 }
 
-export function generateDesigns(input) {
+export function generateDesigns(input, options = {}) {
+  const preview = Boolean(options?.preview);
   const envelopePolygonsLocal = input?.envelopePolygonsLocal ?? [];
   const basePolygon = largestPolygon(envelopePolygonsLocal);
   const holed = hasHoles(basePolygon);
 
   let designBPolygon = null;
-  if (basePolygon && holed) {
+  if (basePolygon && preview) {
+    designBPolygon = basePolygon;
+  } else if (basePolygon && holed) {
     designBPolygon = basePolygon;
   } else if (basePolygon && basePolygon.exterior.length >= 3) {
     const ring = basePolygon.exterior;
@@ -126,7 +262,37 @@ export function generateDesigns(input) {
     : null;
 
   let designAPolygon = basePolygon;
-  if (basePolygon && !holed && basePolygon.exterior.length >= 3) {
+  if (basePolygon && preview) {
+    designAPolygon = basePolygon;
+  } else if (basePolygon && holed && basePolygon.exterior.length >= 3) {
+    const baseNumbers = designNumbers(polygonNetAreaM2(basePolygon), input);
+    const basePasses = passesOpenSpace(
+      baseNumbers.plateM2,
+      baseNumbers.totalFloorAreaM2,
+      Number(input?.plotAreaM2 ?? 0),
+    );
+    if (!basePasses) {
+      const [centroidX, centroidY] = polygonCentroid(basePolygon.exterior);
+      for (const factor of [0.95, 0.9, 0.85, 0.8]) {
+        const scaledExterior = basePolygon.exterior.map(([x, y]) => [
+          centroidX + (Number(x) - centroidX) * factor,
+          centroidY + (Number(y) - centroidY) * factor,
+        ]);
+        if (!isValidHoledShrinkCandidate(scaledExterior, basePolygon)) continue;
+        const candidate = {
+          exterior: scaledExterior,
+          holes: (basePolygon.holes ?? []).map((hole) =>
+            hole.map(([x, y]) => [Number(x), Number(y)]),
+          ),
+        };
+        const numbers = designNumbers(polygonNetAreaM2(candidate), input);
+        if (passesOpenSpace(numbers.plateM2, numbers.totalFloorAreaM2, Number(input?.plotAreaM2 ?? 0))) {
+          designAPolygon = candidate;
+          break;
+        }
+      }
+    }
+  } else if (basePolygon && !holed && basePolygon.exterior.length >= 3) {
     for (let extraM = 0; extraM <= COMPACT_TOWER_INSET_M + 1e-9; extraM += 0.5) {
       let candidate = basePolygon;
       if (extraM > 0) {
