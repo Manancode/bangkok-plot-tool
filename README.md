@@ -12,7 +12,7 @@ No screenshots are committed in this repository. The live demo above is the visu
 
 Serve this directory with any static file server. Open `index.html` in a browser.
 
-Run the node tests with `npm test`. Expect 70 tests passing.
+Run the node tests with `npm test`. Expect 74 tests passing.
 
 Run the local browser check with `npm run check`. The check starts a local static server. It drives the page in headless Chrome through Playwright. It draws a plot, marks frontage, changes road width and toggles, reads the checklists and design equations, and tests live surroundings plus the sample fallback by aborting Overpass requests. It prints one JSON line and writes local screenshots such as `surroundings-live.png` into this directory. Those screenshots match the `*.png` rule in `.gitignore`, so they stay out of git.
 
