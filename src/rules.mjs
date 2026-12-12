@@ -273,3 +273,29 @@ export function evaluateChecklist(input) {
     gateRow,
   ];
 }
+
+export function getStagedState({ vertexCount, closed, frontCount } = {}) {
+  const count = Number(vertexCount ?? 0);
+  const isClosed = Boolean(closed);
+  const fronts = isClosed ? Number(frontCount ?? 0) : 0;
+  const roadEnabled = fronts > 0;
+  const probeEnabled = isClosed;
+  const sideGapsEnabled = isClosed;
+  const heightEnabled = fronts > 0;
+  return {
+    steps: {
+      draw: isClosed ? "done" : "current",
+      close: isClosed ? "done" : count >= 3 ? "current" : "locked",
+      frontage: fronts > 0 ? "done" : isClosed ? "current" : "locked",
+      law: fronts > 0 ? "current" : "locked",
+    },
+    roadEnabled,
+    roadReason: roadEnabled ? "" : "Mark frontage first",
+    probeEnabled,
+    probeReason: probeEnabled ? "" : "Close the plot first",
+    sideGapsEnabled,
+    sideGapsReason: sideGapsEnabled ? "" : "Close the plot first",
+    heightEnabled,
+    heightReason: heightEnabled ? "" : "Mark frontage first",
+  };
+}

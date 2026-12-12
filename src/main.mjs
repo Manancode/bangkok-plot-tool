@@ -3,13 +3,14 @@ import { designLegendText, evaluateDesignChecklist, generateDesigns } from "./de
 import { envelopeKernel } from "./envelopeDispatch.mjs";
 import { ringSelfIntersects } from "./envelope.mjs";
 import { ringAreaM2, toLngLat, toLocal } from "./geo.mjs";
-import { nearestEdgeIndex, nearestVertexIndex } from "./hit.mjs";
+import { nearestEdgeIndex, nearestVertexIndex, snapRadiusPx } from "./hit.mjs";
 import { createScheduler } from "./scheduler.mjs";
 import {
   bindingCutLabelData,
   evaluateChecklist,
   farAlignmentSegments,
   frontSetbackForRoad,
+  getStagedState,
   proxyDistances,
   uniformHeightCapM,
 } from "./rules.mjs";
@@ -109,6 +110,11 @@ let suppressDrawDeleteSync = false;
 let intentionalDrawResume = false;
 let activeDrawState = null;
 let activeDrawCtx = null;
+let snapArmed = false;
+let snapInRange = false;
+let snapRadiusPxCurrent = 12;
+let lastSnapPointer = null;
+let pendingSnapClose = false;
 
 const scheduler = createScheduler({ settledDelayMs: 150 });
 window.__refreshStats = { previewRuns: 0, settledRuns: 0 };
@@ -213,6 +219,8 @@ function updateLawReadouts(law) {
   el("road-band-readout").textContent =
     `Bangkok Building Control Ordinance clause 50. ${law.frontBand.bandLabel}.${centreText} ` +
     `From road boundary ${law.frontBand.fromBoundaryM.toFixed(3)} m behind the plot front boundary.`;
+  const frontGapEl = el("front-gap-value");
+  if (frontGapEl) frontGapEl.textContent = `${law.frontBand.fromBoundaryM.toFixed(3)} m`;
   el("probe-height-readout").textContent = `${law.probeHeightM.toFixed(0)} m`;
 }
 
@@ -618,6 +626,14 @@ function ensureLayers() {
         paint: { "circle-radius": 6, "circle-color": "#ffffff", "circle-stroke-color": "#1c1c1c", "circle-stroke-width": 2 },
       });
     }
+    if (!map.getSource("snap-highlight")) {
+      map.addSource("snap-highlight", { type: "geojson", data: emptyFeatureCollection() });
+      map.addLayer({ id: "snap-highlight-layer", type: "circle", source: "snap-highlight", paint: { "circle-radius": 9, "circle-color": "#ffffff", "circle-stroke-color": "#d97706", "circle-stroke-width": 3 } });
+    }
+    if (!map.getSource("snap-preview")) {
+      map.addSource("snap-preview", { type: "geojson", data: emptyFeatureCollection() });
+      map.addLayer({ id: "snap-preview-line", type: "line", source: "snap-preview", paint: { "line-color": "#d97706", "line-width": 3, "line-dasharray": [2, 1] } });
+    }
   } catch (error) {
     setMessage(`Map layers are waiting for the style. ${error.message}`);
     return;
@@ -730,6 +746,8 @@ function updateSources() {
   setSourceData("surroundings", { type: "FeatureCollection", features: currentSurroundingsFeatures });
   setSourceData("plot-line", data.plotLine);
   setSourceData("vertices", data.vertices);
+  setSourceData("snap-highlight", snapHighlightData());
+  setSourceData("snap-preview", snapPreviewData());
   setSourceData("front-edges", data.frontEdges);
   setSourceData("rear-edges", data.rearEdges);
   setSourceData("envelope", data.envelope);
@@ -750,7 +768,31 @@ function updateCheapReadouts(lawInput) {
   el("rear-count").textContent = String(rearCount);
   el("plot-area").textContent = ring.length >= 3 ? `${ringAreaM2(ring).toFixed(1)} m2` : "0 m2";
   el("perimeter").textContent = `${perimeterM().toFixed(1)} m`;
+  updateStagedInputs();
   return law;
+}
+
+function updateStagedInputs() {
+  const frontCount = edgeClasses.filter((cls) => cls === "front").length;
+  const staged = getStagedState({ vertexCount: ring.length, closed, frontCount });
+  const stepIds = { draw: "step-draw", close: "step-close", frontage: "step-frontage", law: "step-law" };
+  for (const [key, id] of Object.entries(stepIds)) {
+    const item = el(id);
+    if (!item) continue;
+    item.className = `step-${staged.steps[key]}`;
+    item.dataset.state = staged.steps[key];
+  }
+  const setDisabled = (id, disabled) => { const node = el(id); if (node) node.disabled = disabled; };
+  setDisabled("road-width", !staged.roadEnabled);
+  setDisabled("probe-height", !staged.probeEnabled);
+  setDisabled("layer-openings", !staged.sideGapsEnabled);
+  setDisabled("layer-around", !staged.sideGapsEnabled);
+  setDisabled("layer-height", !staged.heightEnabled);
+  const setReason = (id, reason) => { const node = el(id); if (!node) return; node.textContent = reason; node.hidden = reason === ""; };
+  setReason("road-step-reason", staged.roadReason);
+  setReason("probe-step-reason", staged.probeReason);
+  setReason("side-gaps-reason", staged.sideGapsReason);
+  setReason("height-step-reason", staged.heightReason);
 }
 
 function doRefresh(options = {}) {
@@ -900,7 +942,9 @@ function syncDrawModeForTool() {
           try { storedFeature = typeof draw.get === "function" ? draw.get(drawFeatureId) : undefined; } catch { storedFeature = undefined; }
         }
         const canResume = Boolean(resumeRing) && Boolean(storedFeature || intentionalDrawResume);
+        suppressDrawDeleteSync = true;
         draw.deleteAll();
+        suppressDrawDeleteSync = false;
         drawFeatureId = null;
         intentionalDrawResume = false;
         if (resumeRing && canResume) {
@@ -908,6 +952,7 @@ function syncDrawModeForTool() {
           ring = resumeRing.map((point) => [...point]);
           edgeClasses = savedClasses.length === ring.length ? savedClasses : ring.map(() => "side");
           drawFeatureId = activeDrawState?.polygon?.id ?? drawFeatureId;
+          syncCentreVisibility();
         } else {
           if (resumeRing) {
             ring = [];
@@ -935,6 +980,7 @@ function syncDrawModeForTool() {
 }
 
 function cancelDrawing() {
+  pendingSnapClose = false;
   const cancelId = activeDrawState?.polygon?.id ?? drawFeatureId;
   intentionalDrawResume = false;
   if (cancelId) {
@@ -1011,6 +1057,7 @@ function tryClose() {
 }
 
 function undoLast() {
+  pendingSnapClose = false;
   const wasClosed = closed;
   if (!closed && toolMode === "draw" && draw?.getMode?.() === "draw_polygon" && activeDrawState?.polygon) {
     const state = activeDrawState;
@@ -1069,15 +1116,78 @@ function undoLast() {
   if (wasClosed && closed && ring.length >= 3) void requestSurroundingsForPlot();
 }
 
+function syncCloseButtonVisibility() {
+  const button = el("toolbar-close");
+  if (!button) return;
+  button.hidden = !(toolMode === "draw" && !closed && ring.length >= 3);
+}
+
+function screenPerimeterPxForRing(points) {
+  if (!map || !Array.isArray(points) || points.length < 2) return 0;
+  try {
+    const projected = points.map((point) => screenPoint(point));
+    let total = 0;
+    for (let i = 0; i < projected.length; i++) {
+      const a = projected[i];
+      const b = projected[(i + 1) % projected.length];
+      total += Math.hypot(b.x - a.x, b.y - a.y);
+    }
+    return total;
+  } catch {
+    return 0;
+  }
+}
+
+function snapHighlightData() {
+  const show = snapArmed && snapInRange && ring.length >= 3;
+  return { type: "FeatureCollection", features: show ? [{ type: "Feature", properties: {}, geometry: { type: "Point", coordinates: ring[0] } }] : [] };
+}
+
+function snapPreviewData() {
+  const show = snapArmed && snapInRange && ring.length >= 3;
+  return { type: "FeatureCollection", features: show ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: [ring[ring.length - 1], ring[0]] } }] : [] };
+}
+
+function updateSnapSources() {
+  setSourceData("snap-highlight", snapHighlightData());
+  setSourceData("snap-preview", snapPreviewData());
+}
+
+function updateSnapCursor() {
+  if (!map || typeof map.getCanvas !== "function") return;
+  try {
+    const canvas = map.getCanvas();
+    if (canvas) canvas.style.cursor = snapInRange ? "copy" : toolMode === "move" ? "grab" : toolMode === "draw" ? "crosshair" : "pointer";
+  } catch { }
+}
+
+function updateSnapState(pointer) {
+  const pointerType = pointer?.pointerType || lastSnapPointer?.pointerType || "mouse";
+  snapRadiusPxCurrent = snapRadiusPx({ pointerType, screenPerimeterPx: screenPerimeterPxForRing(ring) });
+  snapArmed = Boolean(map) && toolMode === "draw" && !closed && ring.length >= 3;
+  snapInRange = false;
+  if (snapArmed && pointer) {
+    try {
+      const first = screenPoint(ring[0]);
+      snapInRange = Math.hypot(pointer.x - first.x, pointer.y - first.y) <= snapRadiusPxCurrent;
+    } catch { }
+  }
+  updateSnapSources();
+  updateSnapCursor();
+}
+
 function syncCentreVisibility() {
   const showCentre = toolMode === "draw" && !closed;
   const centreButton = el("centre-point");
   if (centreButton) centreButton.hidden = !showCentre;
   const centreCrosshair = el("centre-crosshair");
   if (centreCrosshair) centreCrosshair.hidden = !showCentre;
+  syncCloseButtonVisibility();
+  updateSnapState(lastSnapPointer);
 }
 
 function setTool(nextTool) {
+  pendingSnapClose = false;
   toolMode = nextTool;
   const toolButtons = {
     move: el("tool-move"),
@@ -1119,12 +1229,72 @@ function setTool(nextTool) {
   }
 }
 
+function handleSnapClick(state, e) {
+  if (!state?.polygon || state.currentVertexPosition < 3 || toolMode !== "draw" || closed || !map || !e) return false;
+  const coords = state.polygon.coordinates?.[0] ?? [];
+  const clicked = coords.slice(0, state.currentVertexPosition);
+  if (clicked.length < 3) return false;
+  const pointerType = e.originalEvent?.pointerType || lastSnapPointer?.pointerType || "mouse";
+  const radius = snapRadiusPx({ pointerType, screenPerimeterPx: screenPerimeterPxForRing(clicked) });
+  let pointerPx = null;
+  try {
+    const first = screenPoint(clicked[0]);
+    if (e.point && Number.isFinite(e.point.x) && Number.isFinite(e.point.y)) pointerPx = { x: e.point.x, y: e.point.y };
+    else if (e.lngLat) pointerPx = screenPoint(e.lngLat);
+    if (!pointerPx) return false;
+    if (Math.hypot(pointerPx.x - first.x, pointerPx.y - first.y) > radius) return false;
+  } catch {
+    return false;
+  }
+  pendingSnapClose = true;
+  lastSnapPointer = { x: pointerPx.x, y: pointerPx.y, pointerType };
+  updateSnapState(lastSnapPointer);
+  return true;
+}
+
 function handleMapClick(event) {
   if (suppressNextClick) {
+    pendingSnapClose = false;
     suppressNextClick = false;
     return;
   }
-  if (draggingVertex >= 0) return;
+  if (draggingVertex >= 0) {
+    pendingSnapClose = false;
+    return;
+  }
+  if (pendingSnapClose) {
+    pendingSnapClose = false;
+    tryClose();
+    return;
+  }
+  if (toolMode === "draw" && snapInRange && !closed && ring.length >= 3 && draw?.getMode?.() === "draw_polygon" && activeDrawState?.polygon) {
+    const snapState = activeDrawState;
+    const snapCoords = snapState.polygon.coordinates?.[0] ?? [];
+    const snapClicked = snapCoords.slice(0, snapState.currentVertexPosition);
+    const snapLast = snapClicked[snapClicked.length - 1];
+    const snapFirst = snapClicked[0];
+    let rolledBack = false;
+    if (snapLast && snapFirst && snapClicked.length === ring.length + 1) {
+      try {
+        const firstPx = screenPoint(snapFirst);
+        const lastPx = screenPoint(snapLast);
+        if (Math.hypot(lastPx.x - firstPx.x, lastPx.y - firstPx.y) <= snapRadiusPxCurrent) {
+          const kept = snapClicked.slice(0, -1);
+          const trail = snapCoords[snapState.currentVertexPosition] ?? kept[kept.length - 1];
+          snapState.currentVertexPosition = kept.length;
+          snapState.polygon.setCoordinates(kept.length > 0 ? [[...kept, trail]] : [[]]);
+          try { activeDrawCtx?.doRender?.(snapState.polygon.id); } catch { }
+          const snapFeature = typeof draw.get === "function" ? draw.get(snapState.polygon.id) : draw.getAll().features[0];
+          if (snapFeature) syncRingFromDrawFeature(snapFeature, false);
+          rolledBack = true;
+        }
+      } catch { }
+    }
+    if (rolledBack) {
+      tryClose();
+      return;
+    }
+  }
   if (toolMode === "frontage" || toolMode === "rear") {
     if (!closed || ring.length < 2) return;
     const markedClass = toolMode === "frontage" ? "front" : "rear";
@@ -1313,6 +1483,7 @@ function createDrawModes(MapboxDrawCtor) {
   const polygonMode = {
     ...base.draw_polygon,
     onClick(state, e) {
+      if (handleSnapClick(state, e)) return true;
       const meta = e.featureTarget?.properties?.meta;
       const coords = state.polygon?.coordinates?.[0] ?? [];
       const prev = state.currentVertexPosition > 0 ? coords[state.currentVertexPosition - 1] : null;
@@ -1468,6 +1639,26 @@ function setupDrawControl() {
       updateCheapReadouts();
       scheduleSettledRefresh();
     });
+    map.on("draw.modechange", () => {
+      if (!draw || typeof draw.getAll !== "function") return;
+      const feature = draw.getAll().features[0] ?? null;
+      if (feature && draw.getMode() === "draw_polygon") {
+        syncRingFromDrawFeature(feature, false);
+        updateCheapReadouts();
+        return;
+      }
+      if (feature) return;
+      if (closed && ring.length >= 3) return;
+      if (intentionalDrawResume && ring.length > 0) return;
+      if (ring.length === 0 && edgeClasses.length === 0 && !closed) return;
+      ring = [];
+      edgeClasses = [];
+      closed = false;
+      drawFeatureId = null;
+      syncCentreVisibility();
+      updateCheapReadouts();
+      scheduleSettledRefresh();
+    });
     return draw;
   } catch (error) {
     setMessage(`Draw control failed to load. ${error.message}`);
@@ -1529,6 +1720,9 @@ if (!window.maplibregl) {
   });
   const mapContainer = map.getContainer();
   mapContainer.addEventListener("pointerdown", (event) => {
+    const snapRect = mapContainer.getBoundingClientRect();
+    lastSnapPointer = { x: event.clientX - snapRect.left, y: event.clientY - snapRect.top, pointerType: event.pointerType || "mouse" };
+    updateSnapState(lastSnapPointer);
     suppressNextClick = false;
     if (!closed || (toolMode !== "draw" && toolMode !== "move") || ring.length === 0) return;
     const rect = mapContainer.getBoundingClientRect();
@@ -1548,6 +1742,15 @@ if (!window.maplibregl) {
     ring[draggingVertex] = [lngLat.lng, lngLat.lat];
     updateCheapReadouts();
     schedulePreviewRefresh();
+  });
+  mapContainer.addEventListener("pointermove", (event) => {
+    const rect = mapContainer.getBoundingClientRect();
+    lastSnapPointer = { x: event.clientX - rect.left, y: event.clientY - rect.top, pointerType: event.pointerType || "mouse" };
+    if (draggingVertex < 0) updateSnapState(lastSnapPointer);
+  });
+  mapContainer.addEventListener("pointerleave", () => {
+    lastSnapPointer = null;
+    updateSnapState(null);
   });
   function endVertexDrag(event) {
     if (draggingVertex < 0) return;
@@ -1585,6 +1788,9 @@ window.__shellState = () => ({
   kernel: envelopeKernel.kernelName(),
   fallback: envelopeKernel.isFallback(),
   draggingVertex,
+  snapArmed,
+  snapInRange,
+  snapRadiusPx: snapRadiusPxCurrent,
 });
 
 applySurroundingsResult(getSampleSurroundings());

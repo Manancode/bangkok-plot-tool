@@ -21,6 +21,17 @@
   #toolbar button.active { outline: 2px solid #1c1c1c; background: #1c1c1c; color: #fff; }
   #toolbar svg { width: 20px; height: 20px; flex-shrink: 0; }
   #toolbar button[hidden] { display: none; }
+  #toolbar button#toolbar-close { display: flex; align-items: center; gap: 6px; width: auto; padding: 0 10px; }
+  #toolbar button#toolbar-close[hidden] { display: none; }
+  .toolbar-close-text { font-size: 12px; line-height: 1; white-space: nowrap; }
+  #law-steps { list-style: none; margin: 4px 0 8px; padding: 0; font-size: 12px; }
+  #law-steps li { padding: 4px 6px; margin: 2px 0; border-radius: 6px; }
+  #law-steps li.step-done { opacity: 0.65; }
+  #law-steps li.step-done::before { content: "✓ "; }
+  #law-steps li.step-current { font-weight: 700; background: #fef3c7; }
+  #law-steps li.step-locked { opacity: 0.45; color: #555; }
+  .step-reason { display: block; font-size: 11px; color: #666; margin: 2px 0; }
+  .step-reason[hidden] { display: none; }
   #centre-crosshair { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 24; pointer-events: none; color: #1c1c1c; }
   #centre-crosshair[hidden] { display: none; }
   #centre-crosshair svg { width: 36px; height: 36px; display: block; }
@@ -34,10 +45,13 @@
   }
   @media (min-width: 641px) {
     .toolbar-label { display: none; }
+    .toolbar-close-text { display: inline; }
   }
   @media (max-width: 640px) {
     #toolbar { top: auto; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); left: 50%; transform: translateX(-50%); max-width: calc(100vw - 24px); overflow-x: auto; box-sizing: border-box; gap: 6px; padding: 6px; }
     #toolbar button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: auto; height: auto; min-height: 48px; padding: 6px 2px 4px; }
+    #toolbar button#toolbar-close { flex-direction: column; gap: 2px; padding: 6px 2px 4px; width: auto; }
+    .toolbar-close-text { display: none; }
     .toolbar-label { display: block; font-size: 9px; line-height: 1; }
   }
   .checklist-numbers { font-weight: 400; }
@@ -91,7 +105,7 @@
 <div id="toolbar" role="toolbar" aria-label="Map tools">
   <button id="tool-move" type="button" class="active" aria-label="Move (pan map)" title="Move (pan map)" aria-pressed="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/></svg><span class="toolbar-label">Move</span></button>
   <button id="tool-draw" type="button" aria-label="Draw plot" title="Draw plot" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m18 13-.654-4.736a4 4 0 0 0-2.756-3.266l-9.163-2.9a2 2 0 0 0-2.017.493l-.82.819a2 2 0 0 0-.492 2.017l2.9 9.163a4 4 0 0 0 3.266 2.756L13 18"/><path d="M18.648 12.352a1.205 1.205 0 0 1 1.704 0l1.296 1.296a1.205 1.205 0 0 1 0 1.704l-6.296 6.296a1.205 1.205 0 0 1-1.704 0l-1.296-1.296a1.205 1.205 0 0 1 0-1.704z"/><path d="m3 3 6.586 6.586"/><circle cx="11" cy="11" r="2"/></svg><span class="toolbar-label">Draw</span></button>
-  <button id="toolbar-close" type="button" aria-label="Close plot" title="Close plot"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg><span class="toolbar-label">Close</span></button>
+  <button id="toolbar-close" type="button" aria-label="Close plot" title="Close plot" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 6 9 17l-5-5"/></svg><span class="toolbar-close-text">Close plot</span><span class="toolbar-label">Close</span></button>
   <button id="toolbar-undo" type="button" aria-label="Undo last point" title="Undo last point"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></svg><span class="toolbar-label">Undo</span></button>
   <button id="centre-point" type="button" aria-label="Add vertex at map centre" title="Add vertex at map centre" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg><span class="toolbar-label">Centre</span></button>
   <button id="tool-frontage" type="button" aria-label="Mark frontage edge" title="Mark frontage edge" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 22V4a1 1 0 0 1 .4-.8A6 6 0 0 1 8 2c3 0 5 2 7.333 2q2 0 3.067-.8A1 1 0 0 1 20 4v10a1 1 0 0 1-.4.8A6 6 0 0 1 16 16c-3 0-5-2-8-2a6 6 0 0 0-4 1.528"/></svg><span class="toolbar-label">Front</span></button>
@@ -117,22 +131,46 @@
   <div id="binding-cut" aria-live="polite">Binding cut: binding not assessed until frontage is marked.</div>
 
   <h2>Law inputs</h2>
+  <ol id="law-steps">
+    <li id="step-draw" class="step-current" data-state="current">1 Draw</li>
+    <li id="step-close" class="step-locked" data-state="locked">2 Close</li>
+    <li id="step-frontage" class="step-locked" data-state="locked">3 Mark frontage</li>
+    <li id="step-law" class="step-locked" data-state="locked">4 Law inputs</li>
+  </ol>
   <p class="note">Demo distances are replaced by clause based distances in this step.</p>
   <label for="road-width">Facing road width — your road in metres</label>
   <p class="note">The road itself does not change. This only tells the tool its width.</p>
   <input id="road-width" type="range" min="3" max="40" step="0.5" value="15">
   <span id="road-width-readout">15.0 m</span>
+  <span id="road-step-reason" class="step-reason">Mark frontage first</span>
   <div id="road-band-readout">Bangkok Building Control Ordinance clause 50.</div>
+  <svg id="front-section-svg" viewBox="0 0 320 90" role="img" aria-label="Front section diagram" style="width:100%;height:auto;display:block;margin:4px 0 8px;">
+    <rect x="8" y="18" width="52" height="54" fill="#d6d3cd" stroke="#999999"></rect>
+    <text x="34" y="48" text-anchor="middle" font-size="11" fill="#1c1c1c">Road</text>
+    <line x1="110" y1="12" x2="110" y2="78" stroke="#1c1c1c" stroke-width="2" stroke-dasharray="4 3"></line>
+    <text x="110" y="10" text-anchor="middle" font-size="9" fill="#1c1c1c">Boundary</text>
+    <rect x="190" y="18" width="122" height="54" fill="#ffffff" stroke="#1c1c1c"></rect>
+    <text x="251" y="48" text-anchor="middle" font-size="9.5" fill="#1c1c1c">Building (not to scale)</text>
+    <line x1="110" y1="72" x2="110" y2="80" stroke="#1c1c1c" stroke-width="1"></line>
+    <line x1="190" y1="72" x2="190" y2="80" stroke="#1c1c1c" stroke-width="1"></line>
+    <line x1="110" y1="80" x2="190" y2="80" stroke="#1c1c1c" stroke-width="1"></line>
+    <line x1="110" y1="75" x2="110" y2="85" stroke="#1c1c1c" stroke-width="1"></line>
+    <line x1="190" y1="75" x2="190" y2="85" stroke="#1c1c1c" stroke-width="1"></line>
+    <text id="front-gap-value" x="150" y="89" text-anchor="middle" font-size="11" fill="#1c1c1c">1.500 m</text>
+  </svg>
 
   <label for="probe-height">Probe height is a test building height for checklist and height mask. It is not a proposal.</label>
   <input id="probe-height" type="range" min="3" max="60" step="1" value="24">
   <span id="probe-height-readout">24 m</span>
+  <span id="probe-step-reason" class="step-reason">Close the plot first</span>
 
   <h2>Law layers</h2>
   <div class="law-toggle"><input id="layer-front" type="checkbox" checked><label for="layer-front">Clause 50 front setback</label></div>
   <div class="law-toggle"><input id="layer-openings" type="checkbox" checked><label for="layer-openings">Clause 54 openings proxy, side and rear</label></div>
   <div class="law-toggle"><input id="layer-around" type="checkbox" checked><label for="layer-around">Clause 55 around proxy, side and rear</label></div>
+  <span id="side-gaps-reason" class="step-reason">Close the plot first</span>
   <div class="law-toggle"><input id="layer-height" type="checkbox" checked><label for="layer-height">Clause 49 height feasibility</label></div>
+  <span id="height-step-reason" class="step-reason">Mark frontage first</span>
 
   <h2>Checklist</h2>
   <ul id="checklist-panel"></ul>

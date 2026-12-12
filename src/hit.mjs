@@ -28,6 +28,12 @@ function segmentDistance(px, py, a, b) {
   return Math.hypot(px - (a[0] + t * dx), py - (a[1] + t * dy));
 }
 
+export function snapRadiusPx({ pointerType, screenPerimeterPx } = {}) {
+  const base = pointerType === "touch" || pointerType === "pen" ? 25 : 12;
+  if (!Number.isFinite(screenPerimeterPx) || !(screenPerimeterPx > 0)) return base;
+  return Math.min(base, Math.max(6, screenPerimeterPx * 0.02));
+}
+
 export function nearestEdgeIndex(pointPx, edgePointPairsPx, radiusPx) {
   if (!Array.isArray(edgePointPairsPx) || !(radiusPx >= 0)) return -1;
   const [px, py] = pointXY(pointPx);

@@ -6,6 +6,7 @@ import {
   evaluateChecklist,
   farAlignmentSegments,
   frontSetbackForRoad,
+  getStagedState,
   proxyDistances,
   uniformHeightCapM,
 } from "../src/rules.mjs";
@@ -324,4 +325,54 @@ test("bindingCutLabelData frontage governing front 2.000 height cut 2.000 gives 
   assert.equal(result.frontageGoverning, "Equal");
   assert.ok(result.text.includes("are equal"), result.text);
   assert.ok(result.text.includes("2.000"), result.text);
+});
+
+test("staged state load drawing close and frontage gates", () => {
+  const load = getStagedState({ vertexCount: 0, closed: false, frontCount: 0 });
+  assert.deepEqual(load.steps, { draw: "current", close: "locked", frontage: "locked", law: "locked" });
+  assert.equal(load.roadEnabled, false);
+  assert.equal(load.roadReason, "Mark frontage first");
+  assert.equal(load.probeEnabled, false);
+  assert.equal(load.probeReason, "Close the plot first");
+  assert.equal(load.sideGapsEnabled, false);
+  assert.equal(load.sideGapsReason, "Close the plot first");
+  assert.equal(load.heightEnabled, false);
+  assert.equal(load.heightReason, "Mark frontage first");
+
+  const two = getStagedState({ vertexCount: 2, closed: false, frontCount: 0 });
+  assert.deepEqual(two.steps, { draw: "current", close: "locked", frontage: "locked", law: "locked" });
+
+  const three = getStagedState({ vertexCount: 3, closed: false, frontCount: 0 });
+  assert.deepEqual(three.steps, { draw: "current", close: "current", frontage: "locked", law: "locked" });
+  assert.equal(three.probeEnabled, false);
+
+  const closedNoFront = getStagedState({ vertexCount: 3, closed: true, frontCount: 0 });
+  assert.deepEqual(closedNoFront.steps, { draw: "done", close: "done", frontage: "current", law: "locked" });
+  assert.equal(closedNoFront.roadEnabled, false);
+  assert.equal(closedNoFront.probeEnabled, true);
+  assert.equal(closedNoFront.probeReason, "");
+  assert.equal(closedNoFront.sideGapsEnabled, true);
+  assert.equal(closedNoFront.sideGapsReason, "");
+  assert.equal(closedNoFront.heightEnabled, false);
+  assert.equal(closedNoFront.heightReason, "Mark frontage first");
+
+  const fronted = getStagedState({ vertexCount: 3, closed: true, frontCount: 1 });
+  assert.deepEqual(fronted.steps, { draw: "done", close: "done", frontage: "done", law: "current" });
+  assert.equal(fronted.roadEnabled, true);
+  assert.equal(fronted.roadReason, "");
+  assert.equal(fronted.heightEnabled, true);
+  assert.equal(fronted.heightReason, "");
+});
+
+test("staged state front count without closed plot does not enable road or height", () => {
+  const state = getStagedState({ vertexCount: 2, closed: false, frontCount: 1 });
+  assert.equal(state.roadEnabled, false);
+  assert.equal(state.roadReason, "Mark frontage first");
+  assert.equal(state.heightEnabled, false);
+  assert.equal(state.heightReason, "Mark frontage first");
+  assert.notEqual(state.steps.frontage, "done");
+  assert.equal(state.steps.frontage, "locked");
+  assert.equal(state.steps.law, "locked");
+  assert.equal(state.probeEnabled, false);
+  assert.equal(state.sideGapsEnabled, false);
 });

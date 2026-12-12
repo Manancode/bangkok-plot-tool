@@ -18,6 +18,7 @@ CONTROLS_DESKTOP_SCREENSHOT = WORKSPACE_DIR / "controls-1280.png"
 TOOLBAR_MOBILE_CLOSED_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-closed.png"
 TOOLBAR_MOBILE_OPEN_SCREENSHOT = WORKSPACE_DIR / "toolbar-mobile-open.png"
 DRAW_CLIP_1280_SCREENSHOT = WORKSPACE_DIR / "draw-clip-1280.png"
+DRAW_SNAP_SCREENSHOT = WORKSPACE_DIR / "draw-snap-1280.png"
 SCREENSHOT = APP_DIR / "law-demo.png"
 NO_PLOT_SCREENSHOT = APP_DIR / "no-plot-slider.png"
 BINDING_SCREENSHOT = APP_DIR / "binding-demo.png"
@@ -123,6 +124,23 @@ def main():
                     centreCrosshairHiddenAtLoad: document.getElementById('centre-crosshair') ? document.getElementById('centre-crosshair').hidden : null,
                     drawModeAtLoad: window.__shellState ? window.__shellState().drawMode : null,
                     kernelAtLoad: window.__shellState ? window.__shellState().kernel : null,
+                    stagedLoad: (() => {
+                  const stepState = (id) => { const node = document.getElementById(id); return node ? node.dataset.state : null; };
+                  const reasonState = (id) => { const node = document.getElementById(id); return node ? { text: node.textContent, hidden: node.hidden } : { text: null, hidden: null }; };
+                  const stagedState = () => ({
+                    steps: { draw: stepState('step-draw'), close: stepState('step-close'), frontage: stepState('step-frontage'), law: stepState('step-law') },
+                    roadDisabled: document.getElementById('road-width').disabled,
+                    probeDisabled: document.getElementById('probe-height').disabled,
+                    openingsDisabled: document.getElementById('layer-openings').disabled,
+                    aroundDisabled: document.getElementById('layer-around').disabled,
+                    heightDisabled: document.getElementById('layer-height').disabled,
+                    frontDisabled: document.getElementById('layer-front').disabled,
+                    roadReason: reasonState('road-step-reason'),
+                    probeReason: reasonState('probe-step-reason'),
+                    sideGapsReason: reasonState('side-gaps-reason'),
+                    heightReason: reasonState('height-step-reason'),
+                  });
+return stagedState(); })(),
                   };
                 }"""
             )
@@ -340,13 +358,6 @@ def main():
             except PlaywrightTimeoutError:
                 pass
 
-            page.evaluate(
-                """() => {
-                  const elx = document.getElementById('road-width');
-                  elx.value = '6';
-                  elx.dispatchEvent(new Event('input', { bubbles: true }));
-                }"""
-            )
             page.wait_for_timeout(250)
             no_plot_reading = page.evaluate(
                 """() => ({
@@ -358,6 +369,23 @@ def main():
                   contextState: window.__contextState || null,
                 })"""
             )
+            no_plot_staged = page.evaluate("""() => {
+                  const stepState = (id) => { const node = document.getElementById(id); return node ? node.dataset.state : null; };
+                  const reasonState = (id) => { const node = document.getElementById(id); return node ? { text: node.textContent, hidden: node.hidden } : { text: null, hidden: null }; };
+                  const stagedState = () => ({
+                    steps: { draw: stepState('step-draw'), close: stepState('step-close'), frontage: stepState('step-frontage'), law: stepState('step-law') },
+                    roadDisabled: document.getElementById('road-width').disabled,
+                    probeDisabled: document.getElementById('probe-height').disabled,
+                    openingsDisabled: document.getElementById('layer-openings').disabled,
+                    aroundDisabled: document.getElementById('layer-around').disabled,
+                    heightDisabled: document.getElementById('layer-height').disabled,
+                    frontDisabled: document.getElementById('layer-front').disabled,
+                    roadReason: reasonState('road-step-reason'),
+                    probeReason: reasonState('probe-step-reason'),
+                    sideGapsReason: reasonState('side-gaps-reason'),
+                    heightReason: reasonState('height-step-reason'),
+                  });
+ return stagedState(); }""")
             page.screenshot(path=str(NO_PLOT_SCREENSHOT))
 
             screen_points = page.evaluate(
@@ -422,9 +450,72 @@ def main():
             for x, y in screen_points:
                 page.mouse.click(x, y)
                 page.wait_for_timeout(250)
-            page.locator("#toolbar-close").click()
-            page.wait_for_timeout(500)
+            staged_at_three = page.evaluate("""() => {
+                  const stepState = (id) => { const node = document.getElementById(id); return node ? node.dataset.state : null; };
+                  const reasonState = (id) => { const node = document.getElementById(id); return node ? { text: node.textContent, hidden: node.hidden } : { text: null, hidden: null }; };
+                  const stagedState = () => ({
+                    steps: { draw: stepState('step-draw'), close: stepState('step-close'), frontage: stepState('step-frontage'), law: stepState('step-law') },
+                    roadDisabled: document.getElementById('road-width').disabled,
+                    probeDisabled: document.getElementById('probe-height').disabled,
+                    openingsDisabled: document.getElementById('layer-openings').disabled,
+                    aroundDisabled: document.getElementById('layer-around').disabled,
+                    heightDisabled: document.getElementById('layer-height').disabled,
+                    frontDisabled: document.getElementById('layer-front').disabled,
+                    roadReason: reasonState('road-step-reason'),
+                    probeReason: reasonState('probe-step-reason'),
+                    sideGapsReason: reasonState('side-gaps-reason'),
+                    heightReason: reasonState('height-step-reason'),
+                  });
+ return stagedState(); }""")
+            first_snap_x, first_snap_y = screen_points[0]
+            page.mouse.move(first_snap_x + 8, first_snap_y)
+            page.wait_for_timeout(300)
+            snap_in_reading = page.evaluate("""() => {
+                  const sourceCount = (id) => { const source = window.__shellMap.getSource(id); if (!source) return null; const data = source._data || (source.serialize ? source.serialize().data : null); return data && Array.isArray(data.features) ? data.features.length : null; };
+                  const state = window.__shellState();
+                  const canvas = window.__shellMap.getCanvas();
+                  const button = document.getElementById('toolbar-close');
+                  return { snapArmed: state.snapArmed, snapInRange: state.snapInRange, snapRadiusPx: state.snapRadiusPx, ringLen: state.ring.length, closed: state.closed, previewCount: sourceCount('snap-preview'), highlightCount: sourceCount('snap-highlight'), cursor: canvas ? canvas.style.cursor : null, closeHidden: button ? button.hidden : null, closeText: button ? button.textContent.trim() : null };
+}""")
+            page.screenshot(path=str(DRAW_SNAP_SCREENSHOT))
+            page.mouse.move(first_snap_x + 60, first_snap_y)
+            page.wait_for_timeout(300)
+            snap_out_reading = page.evaluate("""() => {
+                  const sourceCount = (id) => { const source = window.__shellMap.getSource(id); if (!source) return null; const data = source._data || (source.serialize ? source.serialize().data : null); return data && Array.isArray(data.features) ? data.features.length : null; };
+                  const state = window.__shellState();
+                  const canvas = window.__shellMap.getCanvas();
+                  const button = document.getElementById('toolbar-close');
+                  return { snapArmed: state.snapArmed, snapInRange: state.snapInRange, snapRadiusPx: state.snapRadiusPx, ringLen: state.ring.length, closed: state.closed, previewCount: sourceCount('snap-preview'), highlightCount: sourceCount('snap-highlight'), cursor: canvas ? canvas.style.cursor : null, closeHidden: button ? button.hidden : null, closeText: button ? button.textContent.trim() : null };
+}""")
+            page.mouse.move(first_snap_x + 8, first_snap_y)
+            page.wait_for_timeout(300)
+            page.mouse.click(first_snap_x + 5, first_snap_y)
+            page.wait_for_timeout(600)
             closed = page.evaluate("window.__shellState ? window.__shellState().closed : false")
+            snap_closed_reading = page.evaluate("""() => {
+                  const sourceCount = (id) => { const source = window.__shellMap.getSource(id); if (!source) return null; const data = source._data || (source.serialize ? source.serialize().data : null); return data && Array.isArray(data.features) ? data.features.length : null; };
+                  const state = window.__shellState();
+                  const canvas = window.__shellMap.getCanvas();
+                  const button = document.getElementById('toolbar-close');
+                  return { snapArmed: state.snapArmed, snapInRange: state.snapInRange, snapRadiusPx: state.snapRadiusPx, ringLen: state.ring.length, closed: state.closed, previewCount: sourceCount('snap-preview'), highlightCount: sourceCount('snap-highlight'), cursor: canvas ? canvas.style.cursor : null, closeHidden: button ? button.hidden : null, closeText: button ? button.textContent.trim() : null };
+}""")
+            staged_after_close = page.evaluate("""() => {
+                  const stepState = (id) => { const node = document.getElementById(id); return node ? node.dataset.state : null; };
+                  const reasonState = (id) => { const node = document.getElementById(id); return node ? { text: node.textContent, hidden: node.hidden } : { text: null, hidden: null }; };
+                  const stagedState = () => ({
+                    steps: { draw: stepState('step-draw'), close: stepState('step-close'), frontage: stepState('step-frontage'), law: stepState('step-law') },
+                    roadDisabled: document.getElementById('road-width').disabled,
+                    probeDisabled: document.getElementById('probe-height').disabled,
+                    openingsDisabled: document.getElementById('layer-openings').disabled,
+                    aroundDisabled: document.getElementById('layer-around').disabled,
+                    heightDisabled: document.getElementById('layer-height').disabled,
+                    frontDisabled: document.getElementById('layer-front').disabled,
+                    roadReason: reasonState('road-step-reason'),
+                    probeReason: reasonState('probe-step-reason'),
+                    sideGapsReason: reasonState('side-gaps-reason'),
+                    heightReason: reasonState('height-step-reason'),
+                  });
+ return stagedState(); }""")
             envelope_after_close_text = page.evaluate("document.getElementById('envelope-area').textContent")
             page.locator("#tool-draw").click()
             page.wait_for_timeout(350)
@@ -456,6 +547,23 @@ def main():
             state_after_marking_text = page.evaluate(
                 "document.getElementById('state-message').textContent"
             )
+            staged_after_frontage = page.evaluate("""() => {
+                  const stepState = (id) => { const node = document.getElementById(id); return node ? node.dataset.state : null; };
+                  const reasonState = (id) => { const node = document.getElementById(id); return node ? { text: node.textContent, hidden: node.hidden } : { text: null, hidden: null }; };
+                  const stagedState = () => ({
+                    steps: { draw: stepState('step-draw'), close: stepState('step-close'), frontage: stepState('step-frontage'), law: stepState('step-law') },
+                    roadDisabled: document.getElementById('road-width').disabled,
+                    probeDisabled: document.getElementById('probe-height').disabled,
+                    openingsDisabled: document.getElementById('layer-openings').disabled,
+                    aroundDisabled: document.getElementById('layer-around').disabled,
+                    heightDisabled: document.getElementById('layer-height').disabled,
+                    frontDisabled: document.getElementById('layer-front').disabled,
+                    roadReason: reasonState('road-step-reason'),
+                    probeReason: reasonState('probe-step-reason'),
+                    sideGapsReason: reasonState('side-gaps-reason'),
+                    heightReason: reasonState('height-step-reason'),
+                  });
+ return stagedState(); }""")
             try:
                 page.wait_for_function("window.__shellMap && window.__shellMap.loaded()", timeout=15000)
             except PlaywrightTimeoutError:
@@ -515,6 +623,7 @@ def main():
                         bindingCutText: document.getElementById('binding-cut').textContent,
                         heightRowText: heightItem,
                         heightRawStatus: height ? height.status : null,
+                        frontGapValue: document.getElementById('front-gap-value') ? document.getElementById('front-gap-value').textContent : '',
                         heightItemText: heightItem,
                         checklistText: items.join('\\n'),
                         checklistRows: rows,
@@ -1088,6 +1197,7 @@ def main():
             escape_readings["switch3Back"] = escape_reading()
             page.mouse.click(switch3_fourth[0], switch3_fourth[1])
             page.wait_for_timeout(300)
+            print(json.dumps({"switch3BeforeClose": escape_reading(), "closeHidden": page.evaluate("document.getElementById('toolbar-close').hidden")}))
             page.locator("#toolbar-close").click()
             page.wait_for_timeout(700)
             escape_readings["switch3Closed"] = escape_reading()
@@ -1249,6 +1359,13 @@ def main():
                 "unexpectedConsoleBeforeFallback": unexpected_console_before_fallback,
                 "screenshot": str(SCREENSHOT),
                 "noPlotReading": no_plot_reading,
+                "noPlotStaged": no_plot_staged,
+                "stagedAtThree": staged_at_three,
+                "snapInReading": snap_in_reading,
+                "snapOutReading": snap_out_reading,
+                "snapClosedReading": snap_closed_reading,
+                "stagedAfterClose": staged_after_close,
+                "stagedAfterFrontage": staged_after_frontage,
                 "bindingReadings": {
                     "road10Probe24": {
                         key: binding_road10[key]
@@ -1379,6 +1496,27 @@ def main():
             assert draw_clip_reading["centreHidden"] is True, f"draw-clip centre button should hide when plot closed: {draw_clip_reading}"
             assert "(clipper wasm)" in draw_clip_reading["envelopeAreaText"], f"draw-clip readout not clipper wasm: {draw_clip_reading}"
             assert "(clipper wasm)" in envelope_after_close_text, f"envelope readout after close not clipper wasm: {envelope_after_close_text}"
+            assert toolbar_default_state["stagedLoad"]["steps"] == {"draw": "current", "close": "locked", "frontage": "locked", "law": "locked"}, f"staged load steps {toolbar_default_state['stagedLoad']}"
+            assert toolbar_default_state["stagedLoad"]["roadDisabled"] is True and toolbar_default_state["stagedLoad"]["probeDisabled"] is True, f"staged load disabled {toolbar_default_state['stagedLoad']}"
+            assert no_plot_staged["roadDisabled"] is True and no_plot_staged["roadReason"]["text"] == "Mark frontage first" and no_plot_staged["roadReason"]["hidden"] is False, f"no-plot road gate {no_plot_staged}"
+            assert no_plot_staged["probeDisabled"] is True and no_plot_staged["probeReason"]["text"] == "Close the plot first" and no_plot_staged["probeReason"]["hidden"] is False, f"no-plot probe gate {no_plot_staged}"
+            assert staged_at_three["steps"] == {"draw": "current", "close": "current", "frontage": "locked", "law": "locked"}, f"staged at three {staged_at_three}"
+            assert snap_in_reading["snapArmed"] is True and snap_in_reading["snapInRange"] is True, f"snap in range {snap_in_reading}"
+            assert snap_in_reading["previewCount"] == 1 and snap_in_reading["highlightCount"] == 1, f"snap preview and highlight {snap_in_reading}"
+            assert snap_in_reading["cursor"] == "copy", f"snap cursor {snap_in_reading}"
+            assert snap_in_reading["closeHidden"] is False and "Close plot" in (snap_in_reading["closeText"] or ""), f"close button at three {snap_in_reading}"
+            assert snap_out_reading["snapInRange"] is False and snap_out_reading["previewCount"] == 0, f"snap out of range {snap_out_reading}"
+            assert snap_closed_reading["closed"] is True and snap_closed_reading["ringLen"] == 3, f"snap click close {snap_closed_reading}"
+            assert snap_closed_reading["closeHidden"] is True, f"close button after snap close {snap_closed_reading}"
+            assert staged_after_close["steps"] == {"draw": "done", "close": "done", "frontage": "current", "law": "locked"}, f"staged after close {staged_after_close}"
+            assert staged_after_close["probeDisabled"] is False and staged_after_close["openingsDisabled"] is False and staged_after_close["aroundDisabled"] is False, f"staged after close enabled {staged_after_close}"
+            assert staged_after_close["roadDisabled"] is True and staged_after_close["heightDisabled"] is True, f"staged after close still gated {staged_after_close}"
+            assert staged_after_frontage["steps"]["frontage"] == "done" and staged_after_frontage["steps"]["law"] == "current", f"staged after frontage {staged_after_frontage}"
+            assert staged_after_frontage["roadDisabled"] is False and staged_after_frontage["heightDisabled"] is False, f"staged after frontage enabled {staged_after_frontage}"
+            assert staged_after_frontage["roadReason"]["hidden"] is True and staged_after_frontage["heightReason"]["hidden"] is True, f"staged after frontage reasons {staged_after_frontage}"
+            assert band_readings["6"]["frontGapValue"] == "3.000 m", f"front gap road 6 {band_readings['6']}"
+            assert band_readings["10"]["frontGapValue"] == "1.000 m", f"front gap road 10 {band_readings['10']}"
+            assert band_readings["20"]["frontGapValue"] == "2.000 m", f"front gap road 20 {band_readings['20']}"
             assert "Tap an edge to mark it" in miss_tap_reading["stateMessage"], f"miss tap hint missing: {miss_tap_reading}"
             assert miss_tap_reading["ringUnchanged"] and miss_tap_reading["classesUnchanged"], f"miss tap changed ring or classes: {miss_tap_reading}"
             assert controls_reading["bearingDiffDrawDeg"] <= 0.01, f"bearing changed on right-drag in draw mode: {controls_reading['bearingBeforeDrawRightDrag']} -> {controls_reading['bearingAfterDrawRightDrag']}"

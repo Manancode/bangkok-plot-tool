@@ -250,19 +250,19 @@ def main():
     draw390_box = draw_entry.get("toolbarBox")
     if not draw390_box:
         failures.append(f"390 draw toolbar box missing {draw_entry}")
-    elif (draw390_box.get("x") or 0) < -0.5 or (draw390_box.get("x") or 0) + (draw390_box.get("width") or 0) > 390.5:
+    elif any(draw390_box.get(key) is None for key in ("x", "y", "width", "height")) or draw390_box["x"] < -0.5 or draw390_box["x"] + draw390_box["width"] > 390.5 or draw390_box["y"] < -0.5 or draw390_box["y"] + draw390_box["height"] > 844.5:
         failures.append(f"390 draw toolbar box outside viewport {draw390_box}")
     draw320 = results.get("320x700-draw", {})
     draw320_box = draw320.get("toolbarBox")
     if not draw320_box:
         failures.append(f"320 draw toolbar box missing {draw320}")
-    elif (draw320_box.get("x") or 0) < -0.5 or (draw320_box.get("x") or 0) + (draw320_box.get("width") or 0) > 320.5:
+    elif any(draw320_box.get(key) is None for key in ("x", "y", "width", "height")) or draw320_box["x"] < -0.5 or draw320_box["x"] + draw320_box["width"] > 320.5 or draw320_box["y"] < -0.5 or draw320_box["y"] + draw320_box["height"] > 700.5:
         failures.append(f"320 draw toolbar box outside viewport {draw320_box}")
-    for label, entry, width in (("390 draw", draw_entry, 390), ("320 draw", draw320, 320)):
+    for label, entry, width, height in (("390 draw", draw_entry, 390, 844), ("320 draw", draw320, 320, 700)):
         centre_box = entry.get("centrePointBox")
         if not centre_box:
             failures.append(f"{label} centre-point box missing {entry}")
-        elif (centre_box.get("x") or 0) < -0.5 or (centre_box.get("x") or 0) + (centre_box.get("width") or 0) > width + 0.5:
+        elif any(centre_box.get(key) is None for key in ("x", "y", "width", "height")) or centre_box["x"] < -0.5 or centre_box["x"] + centre_box["width"] > width + 0.5 or centre_box["y"] < -0.5 or centre_box["y"] + centre_box["height"] > height + 0.5:
             failures.append(f"{label} centre-point box outside viewport {centre_box}")
     if draw320.get("centrePointHidden") is not False or draw320.get("centrePointDisplay") == "none":
         failures.append(f"320 draw centre-point not visible {draw320}")
