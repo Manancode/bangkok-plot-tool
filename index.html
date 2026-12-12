@@ -37,11 +37,8 @@
   #centre-crosshair svg { width: 36px; height: 36px; display: block; }
   #map-hint { position: fixed; left: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); z-index: 25; pointer-events: none; background: #f7f7f2; color: #1c1c1c; border-radius: 999px; box-shadow: 0 8px 30px rgba(0,0,0,0.25); font-size: 11px; line-height: 1.35; padding: 6px 10px; max-width: min(440px, calc(100vw - 24px)); box-sizing: border-box; }
   #map-hint[hidden] { display: none; }
-  .map-hint-mobile { display: none; }
   @media (max-width: 640px) {
-    #map-hint { bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
-    .map-hint-desktop { display: none; }
-    .map-hint-mobile { display: inline; }
+    #map-hint { display: none; }
   }
   @media (min-width: 641px) {
     .toolbar-label { display: none; }
@@ -61,7 +58,8 @@
     #panel { width: min(340px, calc(100vw - 24px)); }
   }
   @media (max-width: 640px) {
-    #panel { left: 12px; right: 12px; width: auto; max-width: calc(100vw - 24px); top: 72px; max-height: 75dvh; overflow-y: auto; }
+    #panel { display: none; left: 12px; right: 12px; width: auto; max-width: calc(100vw - 24px); top: 72px; max-height: 75dvh; overflow-y: auto; }
+    #panel.panel-open { display: block; }
   }
   #style-error { display: none; background: #b42318; color: #fff; padding: 8px 10px; font-size: 12px; }
   #message { min-height: 1.1em; color: #8a3324; font-size: 12px; }
@@ -113,9 +111,14 @@
   <button id="toolbar-3d" type="button" aria-label="Toggle 3D view" title="Toggle 3D view" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg><span class="toolbar-label">3D</span></button>
 </div>
 <aside id="panel">
-  <h1>Law shell and designs</h1>
+  <h1>Envelope and designs</h1>
   <div id="style-error" role="alert"></div>
+  <details id="panel-notes-details"><summary>Notes</summary>
   <p>Move is the default. Drag the map to pan. Choose Draw plot, click the map to add vertices, use Centre to add the map centre point, then close with Close, a double click, or a click on the first vertex. Drag a vertex dot after closing.</p>
+  <p class="note">Surroundings height assumption: height tag when present, else building:levels times 3 m, else 3 m. Way buildings only. Multipolygon relation buildings are omitted.</p>
+  <p class="note">Design A is the envelope slab. Design B is the compact point tower. Design B uses a compact tower inset of 3.000 m beyond the envelope on all sides. The extra inset is a design parameter, not a law distance.</p>
+  <p class="note">Probe height changes the clause 49 masked envelope. It can therefore change design plate and floor count. Design height cap comes from the clause 49 uniform cap over the pre-mask envelope footprint.</p>
+  </details>
   <div id="message" aria-live="polite"></div>
 
   <h2>Readouts</h2>
@@ -126,7 +129,6 @@
   <div class="readout"><span>Perimeter</span><span id="perimeter">0 m</span></div>
   <div class="readout"><span>Envelope area</span><span id="envelope-area">No envelope yet</span></div>
   <div class="readout"><span id="surroundings-label">Surroundings: Sample fallback (bundled demo area near Rama 9)</span></div>
-  <p class="note">Surroundings height assumption: height tag when present, else building:levels times 3 m, else 3 m. Way buildings only. Multipolygon relation buildings are omitted.</p>
   <div id="state-message" aria-live="polite"></div>
   <div id="binding-cut" aria-live="polite">Binding cut: binding not assessed until frontage is marked.</div>
 
@@ -137,7 +139,6 @@
     <li id="step-frontage" class="step-locked" data-state="locked">3 Mark frontage</li>
     <li id="step-law" class="step-locked" data-state="locked">4 Law inputs</li>
   </ol>
-  <p class="note">Demo distances are replaced by clause based distances in this step.</p>
   <label for="road-width">Facing road width — your road in metres</label>
   <p class="note">The road itself does not change. This only tells the tool its width.</p>
   <input id="road-width" type="range" min="3" max="40" step="0.5" value="15">
@@ -177,8 +178,6 @@
 
   <div id="designs-panel">
     <h2>Two concept massings inside the envelope</h2>
-    <p class="note">Design A is the envelope slab. Design B is the compact point tower. Design B uses a compact tower inset of 3.000 m beyond the envelope on all sides. The extra inset is a design parameter, not a law distance.</p>
-    <p class="note">Probe height changes the clause 49 masked envelope. It can therefore change design plate and floor count. Design height cap comes from the clause 49 uniform cap over the pre-mask envelope footprint.</p>
     <label for="floor-height">Floor height assumption (metres per floor)</label>
     <input id="floor-height" type="number" min="1" max="10" step="0.1" value="3.0">
     <div class="row">
@@ -199,8 +198,8 @@
   <p class="note">Working basis MR56 2556, extension instrument unverified.</p>
   <p class="note">Clause 49 height uses a simplified conservative model, not a surveyed permit calculation.</p>
   <p class="note">Side and rear distances are a clause 54 and clause 55 proxy. No generic rear setback is modeled.</p>
-  <p class="note">FAR bonus excluded in this step.</p>
-  <p class="note">Note: MR55 largest floor denominator conflict is unresolved in this step.</p>
+  <p class="note">FAR bonus excluded in this tool.</p>
+  <p class="note">Note: MR55 largest floor denominator conflict is unresolved in this tool.</p>
   <p class="note">Sample fallback renders on load and whenever live OpenStreetMap fetch fails. Live fetch covers building ways only. Multipolygon relation buildings are omitted.</p>
   <p class="note">Gate check uses road width as a right-of-way proxy. Transit distance is not measured.</p>
   <p class="note">OSR permeable: half the required open area must be permeable soil. Layout of that soil is not verified.</p>
@@ -217,7 +216,7 @@
 </aside>
 <div id="map"></div>
 <div id="centre-crosshair" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/></svg></div>
-<div id="map-hint"><span class="map-hint-desktop">Right-drag or Ctrl-drag rotate · Scroll or pinch zoom · Double-click zoom</span><span class="map-hint-mobile">Two-finger drag tilt · Pinch zoom · Two-finger twist rotate</span></div>
+<div id="map-hint"><span class="map-hint-desktop">Right-drag or Ctrl-drag rotate · Scroll or pinch zoom · Double-click zoom</span></div>
 <script type="module" src="./src/main.mjs"></script>
 </body>
 </html>

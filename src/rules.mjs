@@ -215,7 +215,7 @@ export function evaluateChecklist(input) {
     gateRow = {
       id: "large-condo-gate",
       label: "Large condo gate",
-      detail: `MR56 clause 12(11). FAR cap area ${formatM(farCapAreaM2)} m2 exceeds 10000 m2. Road width input ${formatM(roadWidthM)} m is under 30 m. Collective residential over 10000 m2 needs road right of way at least 30 metres or transit within 500 metres. No transit input exists in this step.`,
+      detail: `MR56 clause 12(11). FAR cap area ${formatM(farCapAreaM2)} m2 exceeds 10000 m2. Road width input ${formatM(roadWidthM)} m is under 30 m. Collective residential over 10000 m2 needs road right of way at least 30 metres or transit within 500 metres. No transit input exists in this tool.`,
       status: "not-assessed",
     };
   } else if (farCapAreaM2 > 10000 && roadWidthM >= 30) {
@@ -229,7 +229,7 @@ export function evaluateChecklist(input) {
     gateRow = {
       id: "large-condo-gate",
       label: "Large condo gate",
-      detail: `MR56 clause 12(11). FAR cap area ${formatM(farCapAreaM2)} m2 does not exceed 10000 m2. The large condo gate for collective residential over 10000 m2 is not triggered at the FAR cap in this step.`,
+      detail: `MR56 clause 12(11). FAR cap area ${formatM(farCapAreaM2)} m2 does not exceed 10000 m2. The large condo gate for collective residential over 10000 m2 is not triggered at the FAR cap in this tool.`,
       status: "info",
     };
   }
@@ -238,7 +238,7 @@ export function evaluateChecklist(input) {
     {
       id: "far-cap",
       label: "FAR cap",
-      detail: `MR56 clause 12(1). FAR maximum 4 to 1. Maximum total floor area ${formatM(farCapAreaM2)} m2 equals 4 times plot area ${formatM(plotAreaM2)} m2. No proposal exists in this step.`,
+      detail: `MR56 clause 12(1). FAR maximum 4 to 1. Maximum total floor area ${formatM(farCapAreaM2)} m2 equals 4 times plot area ${formatM(plotAreaM2)} m2. No proposal exists in this tool.`,
       status: "info",
     },
     {
@@ -250,7 +250,7 @@ export function evaluateChecklist(input) {
     {
       id: "bangkok-open-space",
       label: "Bangkok open space",
-      detail: `Bangkok Ordinance clause 52(1). Residential open space required ${formatM(bangkokOpenRequiredM2)} m2 equals 30 percent of land area. Available open proxy ${formatM(availableOpenProxyM2)} m2 equals plot area minus envelope area. Note: MR55 largest floor denominator conflict is unresolved in this step.`,
+      detail: `Bangkok Ordinance clause 52(1). Residential open space required ${formatM(bangkokOpenRequiredM2)} m2 equals 30 percent of land area. Available open proxy ${formatM(availableOpenProxyM2)} m2 equals plot area minus envelope area. Note: MR55 largest floor denominator conflict is unresolved in this tool.`,
       status: availableOpenProxyM2 >= bangkokOpenRequiredM2 ? "pass" : "fail",
     },
     {

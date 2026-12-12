@@ -1349,14 +1349,15 @@ function handleMapClick(event) {
   schedulePreviewRefresh();
 }
 
-if (window.matchMedia("(max-width: 640px)").matches) {
-  el("panel").classList.add("panel-closed");
-  el("panel-toggle").setAttribute("aria-expanded", "false");
-}
-el("panel-toggle").addEventListener("click", () => {
+function setPanelOpen(open) {
   const panel = el("panel");
-  const closed = panel.classList.toggle("panel-closed");
-  el("panel-toggle").setAttribute("aria-expanded", String(!closed));
+  panel.classList.toggle("panel-closed", !open);
+  panel.classList.toggle("panel-open", open);
+  el("panel-toggle").setAttribute("aria-expanded", String(open));
+}
+setPanelOpen(!window.matchMedia("(max-width: 640px)").matches);
+el("panel-toggle").addEventListener("click", () => {
+  setPanelOpen(!el("panel").classList.contains("panel-open"));
 });
 el("tool-move")?.addEventListener("click", () => setTool("move"));
 el("tool-draw")?.addEventListener("click", () => setTool("draw"));
@@ -1683,7 +1684,7 @@ if (!window.maplibregl) {
     fadeDuration: 0,
   });
   window.__shellMap = map;
-  map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: true }), "bottom-right");
+  map.addControl(new window.maplibregl.NavigationControl({ visualizePitch: true, showZoom: true, showCompass: true }), window.matchMedia("(max-width: 640px)").matches ? "top-right" : "bottom-right");
   map.touchZoomRotate.enable();
   map.touchPitch.enable();
   setupDrawControl();

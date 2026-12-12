@@ -413,7 +413,7 @@ export function evaluateDesignChecklist(design, context) {
     {
       id: "bangkok-open-space",
       label: "Bangkok open space",
-      detail: `Bangkok Ordinance clause 52(1). Open space required ${formatM(bangkokRequiredM2)} m2 equals 30 percent of plot area ${formatM(plotAreaM2)} m2. Available open proxy ${formatM(availableOpenProxyM2)} m2 equals plot area minus design plate ${formatM(plateM2)} m2. Note: MR55 largest floor denominator conflict is unresolved in this step.${empty ? " No footprint exists." : ""}`,
+      detail: `Bangkok Ordinance clause 52(1). Open space required ${formatM(bangkokRequiredM2)} m2 equals 30 percent of plot area ${formatM(plotAreaM2)} m2. Available open proxy ${formatM(availableOpenProxyM2)} m2 equals plot area minus design plate ${formatM(plateM2)} m2. Note: MR55 largest floor denominator conflict is unresolved in this tool.${empty ? " No footprint exists." : ""}`,
       status: empty ? "info" : availableOpenProxyM2 >= bangkokRequiredM2 ? "pass" : "fail",
     },
     {
@@ -433,7 +433,7 @@ export function evaluateDesignChecklist(design, context) {
       ? {
           id: "large-condo-gate",
           label: "Large condo gate",
-          detail: `MR56 clause 12(11). Design total ${formatM(totalFloorAreaM2)} m2 exceeds 10000 m2. Road width input ${formatM(roadWidthM)} m is under 30 m. Collective residential over 10000 m2 needs road right of way at least 30 metres or transit within 500 metres. No transit input exists in this step.`,
+          detail: `MR56 clause 12(11). Design total ${formatM(totalFloorAreaM2)} m2 exceeds 10000 m2. Road width input ${formatM(roadWidthM)} m is under 30 m. Collective residential over 10000 m2 needs road right of way at least 30 metres or transit within 500 metres. No transit input exists in this tool.`,
           status: "not-assessed",
         }
       : totalFloorAreaM2 > 10000

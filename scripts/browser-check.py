@@ -1323,6 +1323,7 @@ return stagedState(); })(),
 
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(500)
+            hint_at_390_after_resize = hint_reading()
             page.screenshot(path=str(TOOLBAR_MOBILE_OPEN_SCREENSHOT))
             page.locator("#panel-toggle").click()
             page.wait_for_timeout(300)
@@ -1400,6 +1401,7 @@ return stagedState(); })(),
                 "toolbarDefaultState": toolbar_default_state,
                 "controlsReading": controls_reading,
                 "hintInDraw": hint_in_draw,
+                "hintAt390AfterResize": hint_at_390_after_resize,
                 "hintInMoveAgain": hint_in_move_again,
                 "zoomBeforeDrawDblclick": zoom_before_draw_dblclick,
                 "zoomAfterDrawDblclick": zoom_after_draw_dblclick,
@@ -1476,6 +1478,8 @@ return stagedState(); })(),
             assert hint_at_load["display"] != "none" and not hint_at_load["hidden"], f"hint chip not visible in move mode at load: {hint_at_load}"
             assert "Right-drag or Ctrl-drag rotate" in hint_at_load["desktopText"], f"desktop hint text at load: {hint_at_load}"
             assert hint_at_load["pointerEvents"] == "none", f"hint chip pointer events at load: {hint_at_load}"
+            assert hint_at_390_after_resize["display"] == "none", f"hint chip not hidden at 390: {hint_at_390_after_resize}"
+            assert hint_at_390_after_resize["mobileText"] is None, f"mobile hint span still present at 390: {hint_at_390_after_resize}"
             assert zoom_after_wheel - zoom_before_wheel >= 0.05, f"wheel zoom did not increase: before={zoom_before_wheel} after={zoom_after_wheel}"
             assert zoom_after_dblclick - zoom_before_dblclick >= 0.2, f"double-click zoom in move mode did not increase via {dblclick_path}: before={zoom_before_dblclick} playwright={zoom_after_playwright_dblclick} after={zoom_after_dblclick}"
             assert abs(zoom_after_draw_dblclick - zoom_before_draw_dblclick) <= 0.01, f"double-click zoomed in draw mode: before={zoom_before_draw_dblclick} after={zoom_after_draw_dblclick}"

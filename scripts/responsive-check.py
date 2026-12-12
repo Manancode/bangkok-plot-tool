@@ -21,6 +21,7 @@ SCREENSHOT_768 = WORKSPACE_DIR / "responsive-768.png"
 DRAW_CLIP_390_SCREENSHOT = WORKSPACE_DIR / "draw-clip-390.png"
 DRAW_CLIP_768_SCREENSHOT = WORKSPACE_DIR / "draw-clip-768.png"
 SCREENSHOT_320 = WORKSPACE_DIR / "responsive-320.png"
+SCREENSHOT_375 = WORKSPACE_DIR / "responsive-375.png"
 
 
 class QuietHandler(SimpleHTTPRequestHandler):
@@ -66,6 +67,10 @@ def measure(page, screenshot, console_errors, viewport):
     canvas_box = page.locator("#map canvas").first.bounding_box()
     toolbar_box = page.locator("#toolbar").bounding_box()
     centre_box = page.locator("#centre-point").bounding_box()
+    try:
+        nav_box = page.locator(".maplibregl-ctrl-group:has(.maplibregl-ctrl-compass)").first.bounding_box(timeout=3000)
+    except Exception:
+        nav_box = None
     toggle = page.evaluate(
         """() => ({
           ariaExpanded: document.getElementById('panel-toggle').getAttribute('aria-expanded'),
@@ -84,6 +89,8 @@ def measure(page, screenshot, console_errors, viewport):
           centreCrosshairHidden: (() => { const c = document.getElementById('centre-crosshair'); return c ? c.hidden : null; })(),
           centreLabelDisplay: (() => { const s = document.querySelector('#centre-point .toolbar-label'); return s ? getComputedStyle(s).display : null; })(),
           drawMode: window.__shellState ? window.__shellState().drawMode : null,
+          navInTopRight: (() => { const c = document.querySelector('.maplibregl-ctrl-top-right'); return c ? Array.from(c.querySelectorAll('.maplibregl-ctrl-group')).some((g) => g.querySelector('.maplibregl-ctrl-compass')) : false; })(),
+          navInBottomRight: (() => { const c = document.querySelector('.maplibregl-ctrl-bottom-right'); return c ? Array.from(c.querySelectorAll('.maplibregl-ctrl-group')).some((g) => g.querySelector('.maplibregl-ctrl-compass')) : false; })(),
         })"""
     )
     page.screenshot(path=str(screenshot))
@@ -109,6 +116,9 @@ def measure(page, screenshot, console_errors, viewport):
         "centreCrosshairHidden": toggle["centreCrosshairHidden"],
         "centreLabelDisplay": toggle["centreLabelDisplay"],
         "drawMode": toggle["drawMode"],
+        "navBox": nav_box,
+        "navInTopRight": toggle["navInTopRight"],
+        "navInBottomRight": toggle["navInBottomRight"],
         "screenshot": str(screenshot),
         "consoleErrors": list(console_errors),
     }
@@ -159,10 +169,28 @@ def main():
             results["390x844-draw"] = measure(page, WORKSPACE_DIR / "responsive-390-draw.png", errors, {"width": 390, "height": 844})
             page.close()
 
+            page, errors = load_page(browser, port, 375, 667)
+            initial375 = measure(page, SCREENSHOT_375, errors, {"width": 375, "height": 667})
+            results["375x667-initial-closed"] = initial375
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            opened375 = measure(page, WORKSPACE_DIR / "responsive-375-open.png", errors, {"width": 375, "height": 667})
+            opened375["canvasWidthBeforeToggle"] = (initial375["canvasBox"] or {}).get("width")
+            results["375x667-open"] = opened375
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            results["375x667-closed-again"] = measure(page, WORKSPACE_DIR / "responsive-375-closed-again.png", errors, {"width": 375, "height": 667})
+            page.close()
+
             page, errors = load_page(browser, port, 320, 700)
+            initial320 = measure(page, SCREENSHOT_320, errors, {"width": 320, "height": 700})
+            results["320x700-initial-closed"] = initial320
+            page.locator("#panel-toggle").click()
+            page.wait_for_timeout(300)
+            results["320x700-open"] = measure(page, WORKSPACE_DIR / "responsive-320-open.png", errors, {"width": 320, "height": 700})
             page.locator("#tool-draw").click()
             page.wait_for_timeout(350)
-            results["320x700-draw"] = measure(page, SCREENSHOT_320, errors, {"width": 320, "height": 700})
+            results["320x700-draw"] = measure(page, WORKSPACE_DIR / "responsive-320-draw.png", errors, {"width": 320, "height": 700})
             page.close()
 
             page, errors = load_page(browser, port, 768, 1024)
@@ -194,20 +222,41 @@ def main():
     initial_canvas = initial.get("canvasBox") or {}
     if abs((initial_canvas.get("width") or 0) - 390) > 1:
         failures.append(f"390 initial canvas width != viewport width {initial_canvas}")
-    if initial.get("hintDisplay") == "none" or initial.get("hintHidden"):
-        failures.append(f"390 hint chip not visible at load {initial}")
-    if initial.get("hintMobileDisplay") == "none":
-        failures.append(f"390 mobile hint text not shown {initial}")
-    if "Two-finger drag tilt" not in (initial.get("hintMobileText") or ""):
-        failures.append(f"390 mobile hint text wrong {initial.get('hintMobileText')}")
-    if initial.get("hintDesktopDisplay") != "none":
-        failures.append(f"390 desktop hint text shown on mobile {initial.get('hintDesktopDisplay')}")
+    if initial.get("hintDisplay") != "none":
+        failures.append(f"390 hint chip not hidden on mobile {initial}")
+    if initial.get("hintMobileDisplay") is not None or initial.get("hintMobileText") is not None:
+        failures.append(f"390 mobile hint span still present {initial}")
     if desktop.get("hintDisplay") == "none" or desktop.get("hintHidden"):
         failures.append(f"1280 hint chip not visible at load {desktop}")
-    if desktop.get("hintMobileDisplay") != "none":
-        failures.append(f"1280 mobile hint text shown on desktop {desktop.get('hintMobileDisplay')}")
+    if desktop.get("hintMobileDisplay") is not None or desktop.get("hintMobileText") is not None:
+        failures.append(f"1280 mobile hint span still present {desktop.get('hintMobileDisplay')}")
     if "Right-drag or Ctrl-drag rotate" not in (desktop.get("hintDesktopText") or ""):
         failures.append(f"1280 desktop hint text wrong {desktop.get('hintDesktopText')}")
+    if not desktop.get("navInBottomRight") or desktop.get("navInTopRight"):
+        failures.append(f"1280 navigation control not in bottom-right {desktop}")
+    for label, key, width, height in (("390", "390x844-initial-closed", 390, 844), ("375", "375x667-initial-closed", 375, 667), ("320", "320x700-initial-closed", 320, 700)):
+        entry = results.get(key, {})
+        if entry.get("panelBox") is not None or entry.get("panelDisplay") != "none":
+            failures.append(f"{label} panel not closed by default at load {entry}")
+        if entry.get("toggleAriaExpanded") != "false":
+            failures.append(f"{label} panel-toggle aria-expanded not false by default {entry.get('toggleAriaExpanded')}")
+        if not entry.get("navInTopRight") or entry.get("navInBottomRight"):
+            failures.append(f"{label} navigation control not in top-right {entry}")
+        if entry.get("hintDisplay") != "none":
+            failures.append(f"{label} hint chip not hidden on mobile {entry}")
+        entry_canvas = entry.get("canvasBox") or {}
+        if abs((entry_canvas.get("width") or 0) - width) > 1:
+            failures.append(f"{label} initial canvas width != viewport width {entry_canvas}")
+        entry_toolbar = entry.get("toolbarBox")
+        if not entry_toolbar or any(entry_toolbar.get(box_key) is None for box_key in ("x", "y", "width", "height")) or entry_toolbar["x"] < -0.5 or entry_toolbar["x"] + entry_toolbar["width"] > width + 0.5 or entry_toolbar["y"] < -0.5 or entry_toolbar["y"] + entry_toolbar["height"] > height + 0.5:
+            failures.append(f"{label} toolbar box outside viewport at load {entry_toolbar}")
+        entry_nav = entry.get("navBox")
+        if entry_toolbar and entry_nav and all(entry_nav.get(box_key) is not None for box_key in ("x", "y", "width", "height")):
+            intersects = entry_toolbar["x"] < entry_nav["x"] + entry_nav["width"] and entry_toolbar["x"] + entry_toolbar["width"] > entry_nav["x"] and entry_toolbar["y"] < entry_nav["y"] + entry_nav["height"] and entry_toolbar["y"] + entry_toolbar["height"] > entry_nav["y"]
+            if intersects:
+                failures.append(f"{label} toolbar intersects navigation control {entry_toolbar} nav={entry_nav}")
+        elif not entry_nav:
+            failures.append(f"{label} navigation control box missing {entry}")
     closed_again = results.get("390x844-closed-again", {})
     if closed_again.get("panelBox") is not None or closed_again.get("panelDisplay") != "none":
         failures.append(f"390 panel not hidden after second toggle {closed_again}")
@@ -223,6 +272,23 @@ def main():
         failures.append(f"390 open panel width > 366 {opened_panel}")
     if (opened_panel.get("height") or 9999) > 0.75 * 844:
         failures.append(f"390 open panel height > 0.75*844 {opened_panel}")
+    closed_again375 = results.get("375x667-closed-again", {})
+    if closed_again375.get("panelBox") is not None or closed_again375.get("panelDisplay") != "none":
+        failures.append(f"375 panel not hidden after second toggle {closed_again375}")
+    opened375 = results.get("375x667-open", {})
+    opened375_canvas = opened375.get("canvasBox") or {}
+    if opened375.get("canvasWidthBeforeToggle") is not None and opened375_canvas.get("width") is not None:
+        if abs(opened375_canvas["width"] - opened375["canvasWidthBeforeToggle"]) > 1:
+            failures.append(f"375 canvas width changed on toggle {opened375['canvasWidthBeforeToggle']} -> {opened375_canvas.get('width')}")
+    opened375_panel = opened375.get("panelBox") or {}
+    if not opened375.get("panelVisible"):
+        failures.append(f"375 open panel not visible {opened375}")
+    if (opened375_panel.get("width") or 9999) > 351:
+        failures.append(f"375 open panel width > 351 {opened375_panel}")
+    if (opened375_panel.get("height") or 9999) > 0.75 * 667:
+        failures.append(f"375 open panel height > 0.75*667 {opened375_panel}")
+    if results.get("320x700-open", {}).get("panelVisible") is not True:
+        failures.append(f"320 open panel not visible after toggle {results.get('320x700-open')}")
     tablet = results.get("768x1024", {})
     tablet_panel = tablet.get("panelBox") or {}
     if not tablet.get("panelVisible"):
@@ -234,7 +300,7 @@ def main():
         failures.append(f"1280 toolbar labels not hidden {desktop.get('toolbarLabelDisplay')}")
     if desktop.get("toolbarButtonCount") != 8:
         failures.append(f"1280 toolbar button count {desktop.get('toolbarButtonCount')}")
-    for key in ("1280x800", "390x844-initial-closed", "390x844-open", "768x1024"):
+    for key in ("1280x800", "390x844-initial-closed", "390x844-open", "375x667-initial-closed", "375x667-open", "320x700-initial-closed", "320x700-open", "768x1024"):
         entry = results.get(key, {})
         if entry.get("centrePointHidden") is not True or entry.get("centreCrosshairHidden") is not True:
             failures.append(f"{key} centre-point or crosshair not hidden in move tool at load {entry}")
@@ -275,6 +341,14 @@ def main():
         entry_box = entry.get("toolbarBox") or {}
         entry_bottom = (entry_box.get("y") or 0) + (entry_box.get("height") or 0)
         if entry_bottom > 844:
+            failures.append(f"{key} toolbar bottom below viewport {entry_box} bottom={entry_bottom}")
+    for key, viewport_height in (("375x667-initial-closed", 667), ("375x667-open", 667), ("320x700-initial-closed", 700), ("320x700-open", 700)):
+        entry = results.get(key, {})
+        if entry.get("toolbarLabelDisplay") != "block":
+            failures.append(f"{key} toolbar labels not shown {entry.get('toolbarLabelDisplay')}")
+        entry_box = entry.get("toolbarBox") or {}
+        entry_bottom = (entry_box.get("y") or 0) + (entry_box.get("height") or 0)
+        if entry_bottom > viewport_height:
             failures.append(f"{key} toolbar bottom below viewport {entry_box} bottom={entry_bottom}")
 
     print(json.dumps({"viewports": results, "failures": failures}))
