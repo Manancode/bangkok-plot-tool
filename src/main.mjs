@@ -106,6 +106,7 @@ let view3dOn = false;
 let draw = null;
 let drawFeatureId = null;
 let suppressDrawDeleteSync = false;
+let intentionalDrawResume = false;
 let activeDrawState = null;
 let activeDrawCtx = null;
 
@@ -894,28 +895,65 @@ function syncDrawModeForTool() {
       if (draw.getMode() !== "draw_polygon") {
         const resumeRing = ring.length > 0 ? ring.map((point) => [...point]) : null;
         const savedClasses = [...edgeClasses];
+        let storedFeature = undefined;
+        if (drawFeatureId) {
+          try { storedFeature = typeof draw.get === "function" ? draw.get(drawFeatureId) : undefined; } catch { storedFeature = undefined; }
+        }
+        const canResume = Boolean(resumeRing) && Boolean(storedFeature || intentionalDrawResume);
         draw.deleteAll();
         drawFeatureId = null;
-        if (resumeRing) draw.changeMode("draw_polygon", { resumeRing });
-        else draw.changeMode("draw_polygon");
-        if (resumeRing) {
+        intentionalDrawResume = false;
+        if (resumeRing && canResume) {
+          draw.changeMode("draw_polygon", { resumeRing });
           ring = resumeRing.map((point) => [...point]);
           edgeClasses = savedClasses.length === ring.length ? savedClasses : ring.map(() => "side");
           drawFeatureId = activeDrawState?.polygon?.id ?? drawFeatureId;
+        } else {
+          if (resumeRing) {
+            ring = [];
+            edgeClasses = [];
+          }
+          draw.changeMode("draw_polygon");
+          syncCentreVisibility();
         }
       }
     } else if (draw.getMode() !== "static") {
-      if (draw.getMode() === "draw_polygon" && !closed && drawFeatureId) {
+      const leavingOpenDraw = draw.getMode() === "draw_polygon" && !closed;
+      const openFeatureId = drawFeatureId ?? activeDrawState?.polygon?.id ?? null;
+      if (leavingOpenDraw && openFeatureId) {
         suppressDrawDeleteSync = true;
-        try { draw.delete(drawFeatureId); } catch { }
+        try { draw.delete(openFeatureId); } catch { }
         suppressDrawDeleteSync = false;
         drawFeatureId = null;
+        if (ring.length > 0) intentionalDrawResume = true;
       }
       draw.changeMode("static");
     }
   } catch {
     setMessage("Draw is waiting for the map to load.");
   }
+}
+
+function cancelDrawing() {
+  const cancelId = activeDrawState?.polygon?.id ?? drawFeatureId;
+  intentionalDrawResume = false;
+  if (cancelId) {
+    try {
+      if (activeDrawCtx && typeof activeDrawCtx.deleteFeature === "function") activeDrawCtx.deleteFeature([cancelId], { silent: true });
+      else if (draw?.delete) draw.delete(cancelId);
+    } catch { }
+  }
+  ring = [];
+  edgeClasses = [];
+  closed = false;
+  drawFeatureId = null;
+  activeDrawState = null;
+  activeDrawCtx = null;
+  try { draw?.changeMode?.("simple_select"); } catch { }
+  setMessage("Drawing cancelled.");
+  syncCentreVisibility();
+  updateCheapReadouts();
+  scheduleSettledRefresh();
 }
 
 function addCentreVertex() {
@@ -1025,6 +1063,7 @@ function undoLast() {
   }
   updateCheapReadouts();
   scheduleSettledRefresh();
+  if (wasClosed && ring.length > 0) intentionalDrawResume = true;
   syncDrawModeForTool();
   syncCentreVisibility();
   if (wasClosed && closed && ring.length >= 3) void requestSurroundingsForPlot();
@@ -1112,7 +1151,25 @@ function handleMapClick(event) {
   if (closed) return;
   if (!draw || typeof draw.getMode !== "function") return;
   if (draw.getMode() !== "draw_polygon") {
+    const ringBeforeSync = ring.length;
     syncDrawModeForTool();
+    if (ringBeforeSync > 0 && ring.length === 0) {
+      updateCheapReadouts();
+      syncCentreVisibility();
+    }
+    const freshEntry = ring.length === 0;
+    if (!freshEntry || draw.getMode() !== "draw_polygon" || !activeDrawState?.polygon || !event.lngLat) return;
+    // Draw handled this click in the previous mode, so a fresh entry counts it here.
+    const entryState = activeDrawState;
+    entryState.polygon.updateCoordinate(`0.${entryState.currentVertexPosition}`, event.lngLat.lng, event.lngLat.lat);
+    entryState.currentVertexPosition++;
+    entryState.polygon.updateCoordinate(`0.${entryState.currentVertexPosition}`, event.lngLat.lng, event.lngLat.lat);
+    try { activeDrawCtx?.doRender?.(entryState.polygon.id); } catch { }
+    const entryFeature = typeof draw.get === "function" ? draw.get(entryState.polygon.id) : draw.getAll().features[0];
+    if (entryFeature) syncRingFromDrawFeature(entryFeature, false);
+    setMessage(ringCrossesItself(ring) ? SELF_CROSSING_MESSAGE : "");
+    updateCheapReadouts();
+    schedulePreviewRefresh();
     return;
   }
   const feature = draw.getAll().features[0];
@@ -1138,6 +1195,14 @@ el("tool-rear")?.addEventListener("click", () => setTool("rear"));
 el("toolbar-close")?.addEventListener("click", () => tryClose());
 el("toolbar-undo")?.addEventListener("click", () => undoLast());
 el("centre-point")?.addEventListener("click", () => addCentreVertex());
+window.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape" && event.keyCode !== 27) return;
+  const target = event.target;
+  if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT" || target.isContentEditable)) return;
+  if (toolMode !== "draw" || closed) return;
+  if (!draw || typeof draw.getMode !== "function" || draw.getMode() !== "draw_polygon") return;
+  cancelDrawing();
+});
 el("design-a-button").addEventListener("click", () => {
   selectedDesign = "a";
   syncDesignButtons();
@@ -1273,6 +1338,10 @@ function createDrawModes(MapboxDrawCtor) {
       return this.onClick(state, e);
     },
     onKeyUp(state, e) {
+      if (e.key === "Escape" || e.keyCode === 27) {
+        cancelDrawing();
+        return true;
+      }
       if (e.keyCode === 13 && state.currentVertexPosition < 3) return true;
       return base.draw_polygon.onKeyUp.call(this, state, e);
     },
@@ -1364,6 +1433,7 @@ function setupDrawControl() {
       if (!closed) {
         try { draw.deleteAll(); } catch { }
         drawFeatureId = null;
+        if (ring.length > 0) intentionalDrawResume = true;
         syncDrawModeForTool();
         syncCentreVisibility();
         updateCheapReadouts();

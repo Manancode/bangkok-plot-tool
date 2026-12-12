@@ -1027,6 +1027,190 @@ def main():
                 "envelope": page.evaluate("document.getElementById('envelope-area').textContent"),
             }
 
+            def escape_reading():
+                return page.evaluate(
+                    """() => {
+                      const st = window.__shellState();
+                      const dr = window.__drawControl;
+                      return {
+                        ringLen: st.ring.length,
+                        edgeLen: st.edgeClasses.length,
+                        closed: st.closed,
+                        toolMode: st.toolMode,
+                        drawMode: st.drawMode,
+                        features: dr ? dr.getAll().features.length : null,
+                        centreHidden: document.getElementById('centre-point').hidden,
+                        crosshairHidden: document.getElementById('centre-crosshair').hidden,
+                        message: document.getElementById('message').textContent,
+                        stateMessage: document.getElementById('state-message').textContent,
+                        envelope: document.getElementById('envelope-area').textContent,
+                        activeTag: document.activeElement ? (document.activeElement.tagName + '.' + (document.activeElement.className || '')) : null,
+                        deleteEvents: window.__escapeDeleteEvents ?? null,
+                      };
+                    }"""
+                )
+
+            def press_escape():
+                page.keyboard.press("Escape")
+                page.wait_for_timeout(450)
+
+            def install_delete_counter():
+                page.evaluate(
+                    """() => {
+                      window.__escapeDeleteEvents = 0;
+                      if (window.__shellMap && !window.__escapeCounterInstalled) {
+                        window.__escapeCounterInstalled = true;
+                        window.__shellMap.on('draw.delete', () => { window.__escapeDeleteEvents++; });
+                      }
+                    }"""
+                )
+
+            def focus_canvas():
+                page.evaluate("document.querySelector('.maplibregl-canvas')?.focus()")
+                page.wait_for_timeout(150)
+
+            escape_readings = {}
+
+            reload_ready()
+            switch3_points = project_points(POINTS)
+            switch3_fourth = project_points([[100.5644, 13.7566]])[0]
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in switch3_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            escape_readings["switch3BeforeAway"] = escape_reading()
+            page.locator("#tool-move").click()
+            page.wait_for_timeout(350)
+            escape_readings["switch3Away"] = escape_reading()
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(350)
+            escape_readings["switch3Back"] = escape_reading()
+            page.mouse.click(switch3_fourth[0], switch3_fourth[1])
+            page.wait_for_timeout(300)
+            page.locator("#toolbar-close").click()
+            page.wait_for_timeout(700)
+            escape_readings["switch3Closed"] = escape_reading()
+
+            reload_ready()
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            focus_canvas()
+            install_delete_counter()
+            escape_readings["escape0Before"] = escape_reading()
+            press_escape()
+            escape_readings["escape0"] = escape_reading()
+
+            reload_ready()
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            install_delete_counter()
+            escape_readings["escapeToolbarFocus0Before"] = escape_reading()
+            press_escape()
+            escape_readings["escapeToolbarFocus0"] = escape_reading()
+
+            reload_ready()
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            page.locator("#centre-point").click()
+            page.wait_for_timeout(300)
+            install_delete_counter()
+            escape_readings["escapeCentreFocusBefore"] = escape_reading()
+            press_escape()
+            escape_readings["escapeCentreFocus"] = escape_reading()
+
+            reload_ready()
+            escape1_points = project_points(POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            page.mouse.click(escape1_points[0][0], escape1_points[0][1])
+            page.wait_for_timeout(300)
+            install_delete_counter()
+            press_escape()
+            escape_readings["escape1"] = escape_reading()
+
+            reload_ready()
+            escape2_points = project_points(POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in escape2_points[:2]:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            install_delete_counter()
+            press_escape()
+            escape_readings["escape2"] = escape_reading()
+
+            reload_ready()
+            escape3_points = project_points(POINTS)
+            escape_far = project_points([[100.5675, 13.7545]])[0]
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in escape3_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            install_delete_counter()
+            escape_readings["escape3Before"] = escape_reading()
+            press_escape()
+            escape_readings["escape3"] = escape_reading()
+            page.mouse.click(escape_far[0], escape_far[1])
+            page.wait_for_timeout(400)
+            escape_readings["escape3AfterFarClick"] = escape_reading()
+            press_escape()
+            escape_readings["escape3Cleanup"] = escape_reading()
+
+            reload_ready()
+            after_close_points = project_points(POINTS)
+            page.locator("#tool-draw").click()
+            page.wait_for_timeout(300)
+            for x, y in after_close_points:
+                page.mouse.click(x, y)
+                page.wait_for_timeout(250)
+            page.locator("#toolbar-close").click()
+            page.wait_for_timeout(900)
+            escape_readings["afterCloseBefore"] = escape_reading()
+            page.mouse.click(1050, 180)
+            page.wait_for_timeout(250)
+            press_escape()
+            escape_readings["escapeAfterClose"] = escape_reading()
+            vertex_after_escape_point = page.evaluate(
+                """() => {
+                  const map = window.__shellMap;
+                  const state = window.__shellState();
+                  const rect = document.getElementById('map').getBoundingClientRect();
+                  const point = map.project(state.ring[0]);
+                  return [point.x + rect.left, point.y + rect.top];
+                }"""
+            )
+            centre_before_escape_drag = page.evaluate("() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }")
+            ring_before_escape_drag = page.evaluate("window.__shellState().ring")
+            page.mouse.move(vertex_after_escape_point[0] + 30, vertex_after_escape_point[1])
+            page.mouse.down()
+            page.wait_for_timeout(150)
+            dragging_after_escape_down = page.evaluate("window.__shellState().draggingVertex")
+            page.evaluate(
+                """([startX, startY]) => {
+                  const container = window.__shellMap.getContainer();
+                  for (let i = 1; i <= 12; i++) {
+                    const clientX = startX + (40 * i) / 12;
+                    const clientY = startY + (30 * i) / 12;
+                    container.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX, clientY }));
+                  }
+                }""",
+                [vertex_after_escape_point[0] + 30, vertex_after_escape_point[1]],
+            )
+            page.wait_for_timeout(350)
+            page.mouse.up()
+            page.wait_for_timeout(700)
+            ring_after_escape_drag = page.evaluate("window.__shellState().ring")
+            centre_after_escape_drag = page.evaluate("() => { const c = window.__shellMap.getCenter(); return [c.lng, c.lat]; }")
+            escape_readings["vertexDragAfterEscape"] = {
+                "draggingAfterDown": dragging_after_escape_down,
+                "ring0Before": ring_before_escape_drag[0] if ring_before_escape_drag else None,
+                "ring0After": ring_after_escape_drag[0] if ring_after_escape_drag else None,
+                "centreBefore": centre_before_escape_drag,
+                "centreAfter": centre_after_escape_drag,
+            }
+
             page.set_viewport_size({"width": 390, "height": 844})
             page.wait_for_timeout(500)
             page.screenshot(path=str(TOOLBAR_MOBILE_OPEN_SCREENSHOT))
@@ -1133,6 +1317,7 @@ def main():
                 "s3Centre": s3_centre,
                 "s2Reading": s2_reading,
                 "s5Reading": s5_reading,
+                "escapeReadings": escape_readings,
             }
             print(json.dumps(summary))
 
@@ -1287,6 +1472,20 @@ def main():
             assert "Plot outline crosses itself." in s5_reading["message"], f"S5 bowtie message missing: {s5_reading}"
             assert s5_reading["closed"] is False, f"S5 bowtie marked closed: {s5_reading}"
             assert "No envelope yet" in s5_reading["envelope"], f"S5 bowtie envelope readout not empty: {s5_reading}"
+            assert escape_readings["switch3BeforeAway"]["ringLen"] == 3 and escape_readings["switch3BeforeAway"]["closed"] is False, f"escape switch3 before away: {escape_readings['switch3BeforeAway']}"
+            assert escape_readings["switch3Away"]["ringLen"] == 3 and escape_readings["switch3Away"]["closed"] is False, f"escape switch3 away did not preserve open ring: {escape_readings['switch3Away']}"
+            assert escape_readings["switch3Back"]["ringLen"] == 3 and escape_readings["switch3Back"]["drawMode"] == "draw_polygon", f"escape switch3 back did not resume ring: {escape_readings['switch3Back']}"
+            assert escape_readings["switch3Closed"]["ringLen"] == 4 and escape_readings["switch3Closed"]["closed"] is True, f"escape switch3 close did not close with all points: {escape_readings['switch3Closed']}"
+            for _case in ("escape0", "escape1", "escape2", "escape3", "escape3Cleanup", "escapeToolbarFocus0", "escapeCentreFocus"):
+                _r = escape_readings[_case]
+                assert _r["ringLen"] == 0 and _r["edgeLen"] == 0 and _r["features"] == 0 and _r["closed"] is False and _r["drawMode"] == "simple_select" and "Drawing cancelled." in _r["message"] and "No envelope yet" in _r["envelope"] and _r["crosshairHidden"] is False and _r["centreHidden"] is False and _r["deleteEvents"] == 0, f"{_case} incomplete cancel: {_r}"
+            assert escape_readings["escape3Before"]["ringLen"] == 3, f"escape3 setup did not draw 3 points: {escape_readings['escape3Before']}"
+            assert escape_readings["escape3AfterFarClick"]["ringLen"] == 1 and escape_readings["escape3AfterFarClick"]["features"] == 1, f"one click after Escape did not start exactly one new point: {escape_readings['escape3AfterFarClick']}"
+            assert escape_readings["afterCloseBefore"]["closed"] is True and escape_readings["afterCloseBefore"]["ringLen"] == 3, f"escape-after-close setup did not close: {escape_readings['afterCloseBefore']}"
+            assert escape_readings["escapeAfterClose"]["ringLen"] == 3 and escape_readings["escapeAfterClose"]["closed"] is True and escape_readings["escapeAfterClose"]["envelope"] == escape_readings["afterCloseBefore"]["envelope"], f"Escape in move tool after close changed the closed plot: {escape_readings['escapeAfterClose']}"
+            vd = escape_readings["vertexDragAfterEscape"]
+            assert vd["draggingAfterDown"] == 0 and vd["ring0After"] and vd["ring0Before"] and vd["ring0After"] != vd["ring0Before"], f"vertex drag after close and Escape did not move ring0: {vd}"
+            assert abs(vd["centreAfter"][0] - vd["centreBefore"][0]) <= 0.0001 and abs(vd["centreAfter"][1] - vd["centreBefore"][1]) <= 0.0001, f"vertex drag after Escape panned the map: {vd}"
     finally:
         server.shutdown()
         server.server_close()
